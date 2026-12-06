@@ -1,0 +1,59 @@
+# World v2 spec: random Tracks, varied cars, perception instead of privileged State
+
+Labels: wayfinder:map
+Status: open
+Tracker: local markdown — tickets are files in `issues/`, each with `Parent: ../MAP.md`.
+Ticket header fields: `Labels:` (wayfinder type), `Status:` (open/closed), `Assignee:` (empty = unclaimed — the claim), `Blocked by:` (ticket files; unblocked when all are closed).
+Frontier = open, unblocked, unassigned tickets in `issues/`.
+
+## Destination
+
+`.scratch/world-v2/SPEC.md`: a buildable spec for **world v2**, the simulator, expert and dataset changes that move the project from one fixed Track to a family of random Tracks, and from privileged State to perception. An agent must be able to implement it without follow-up questions. It covers:
+
+- **Random Tracks that always keep a Fork** (two Branches, an Island, a Merge), generated from a seed, fitting the 40 m × 40 m frame, drivable by the expert.
+- **Varied car and scene appearance**: car colours and shapes, road / grass / kerb looks.
+- **Track-relative labels**: position along the Route, lateral offset, heading relative to the road, branch, instead of absolute x / y, both as the Pose readout and as evaluation labels.
+- **What a model observes**: no absolute State. A short Frame history, plus whatever a real R/C car knows about itself (e.g. its last Action, wheel speed). State is a training-time label only.
+- **Dataset v2** with held-out Tracks and held-out looks, so generalisation to unseen Tracks is measurable.
+- **The interface contract** the follow-up model work relies on (frame sampler, Windows, readout, closed-loop evaluation sets).
+
+Done when SPEC.md exists and the existing Step 1–3 code can be extended to it without follow-up questions.
+
+## Notes
+
+- Domain: learning project, a toy world action model mirroring FLUX 3 Action (`PLAN.md`, `README.md`, explainers in `docs/`). Builds on implemented Steps 1–9 and the Step 10a JEPA work ([map](../step10a-jepa/MAP.md)). Goes **beyond PLAN.md as written**: PLAN.md gets a new section once this map is charted through.
+- Motivation, from Step 10a: on one fixed Track, Track position + episode colour predicts every background patch, so every JEPA objective tried dropped the car, the only unpredictable thing ([ticket 09](../step10a-jepa/issues/09-jepa-objective-that-keeps-the-car.md)). Random Tracks make the background something to infer, and car / scene variety targets the colour-Probe failures (`blue_car`, `light_road` break every encoder). Removing State from the model input makes perception matter: today the WAM gets the true pose as an input, so a car-blind encoder costs it little. These help but are not expected to fix the car-dropping on their own (the car stays 0.7 % of the image); an anchor like IDM likely stays part of the encoder recipe.
+- **Decided at charting (with the user):** every random Track keeps a Fork. The branch-commitment test (`outer` / `inner` / `any`) stays the project's central check.
+- **Assumption at charting:** the camera stays fixed and overhead, showing the whole 40 m × 40 m frame, like a ceiling camera over an R/C track. An on-board camera is out of scope.
+- Vocabulary follows repo-root `CONTEXT.md`. Several entries change meaning ("There is exactly one Track"; State features with absolute x / y); tickets update CONTEXT.md as they resolve.
+- Skills: `/grilling` + `/domain-modeling` for decision tickets, `/prototype` where a question needs measuring, research subagents for research tickets.
+- Git: single local repo, **no branches**. Commit everything (incl. research under `research/`, throwaway prototypes under `prototypes/`) to `master`, with `Claim: <ticket> (world v2)` / `Resolve: <ticket> (world v2)` commits.
+- Each ticket carries its own acceptance check (no separate testing ticket).
+- Planning only: no changes in `src/` beyond throwaway prototypes in `prototypes/`.
+- Facts that constrain world v2:
+  - Track today (`src/toycar/track.py` `TrackParams`): a stadium of two straights (18 m) and two end arcs (R 7.5 m) with a symmetric fork on one straight (chord 18 m, bulge 6 m); road half-width 2.5 m, kerb 0.3 m; two Routes of lines + arcs; Station, laps and passages defined on them. Crash = any car corner > 2.8 m from both Routes.
+  - Car 4.4 × 2.5 m (red body, yellow nose), kinematic bicycle at 15 Hz, V_MAX 10 m/s, lateral-accel clamp 8 m/s² (curve limits ≈ 6.2 m/s on R 4.9 m, ≈ 7.8 m/s on R 7.5 m); no reverse.
+  - Frames 64 × 64 (0.625 m / px, 4× supersampled), whole frame visible; rendering ≈ 5,000 Frames/s on one M1 Pro core.
+  - Expert (`toycar.expert`): curvature feed-forward + lateral / heading feedback on the Planned Branch's Route, curvature speed profile at a_lat_plan 5 m/s², DART-style steer bursts. Generic over Routes of lines and arcs, but tuned and validated (0 crashes in 12 k episodes) on one Track only.
+  - Appearance today: per-episode colour jitter (brightness + channel offsets) on grass / road / kerb / body / nose; 4 colour Probes held out.
+  - Dataset `data/step3-v1`: 6000 episodes × 301 Frames (train 4800); Windows of obs Frame + State features (x/40, y/40, cos θ, sin θ, v/10) + Instruction + 16 actions + future Frames.
+  - WAM (`src/wam/model.py`): one State token from the 5 State features; 162 tokens; `wam-v1` fails closed loop by drifting outward on one arc (Step 9).
+  - Hardware: Apple M1 Pro, 16 GB, MPS. More variety means more data and longer training; budget is a real constraint.
+
+## Decisions so far
+
+<!-- one line per closed ticket -->
+
+## Not yet specified
+
+- **Follow-up model work.** Which encoders and WAMs get retrained on world v2 (a `vae-v2`, the IDM encoder, an action-conditioned temporal JEPA), and the comparison with the fixed-Track results. A separate map once this spec exists.
+- **Whether v1 stays as the reference.** Keep `data/step3-v1`, `vae-v1`, `wam-v1` as the fixed-Track baseline, or treat the one fixed Track as a single member of the v2 family.
+- **Compute budget.** Whether world v2 still trains on the M1 Pro in reasonable time, or the follow-up assumes faster hardware.
+
+## Out of scope
+
+- Training any model on world v2 (follow-up map).
+- An on-board (first-person) camera, perspective rendering, lighting or shadows.
+- A real R/C car or real camera.
+- Changing the physics model, except where car-shape variety forces it (decided in the appearance ticket).
+- Multiple cars, obstacles, more than one Fork per Track.
