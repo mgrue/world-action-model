@@ -173,6 +173,20 @@ class PairSampler:
         return frames, cc.car_region(frames, bgs), y
 
 
+def sigreg(x: torch.Tensor, step: int, slices: int = 256, knots: int = 17) -> torch.Tensor:
+    """Ticket 09: SIGReg (LeJEPA, Balestriero & LeCun). Project the (N, D) embeddings onto `slices` random unit
+    directions (fresh each step) and score each 1-D marginal against N(0, 1) with the Epps-Pulley statistic:
+    the weighted squared distance between the empirical and the Gaussian characteristic function."""
+    g = torch.Generator(device="cpu").manual_seed(step)
+    A = torch.randn(x.shape[1], slices, generator=g).to(x.device)
+    A = A / A.norm(dim=0)
+    t = torch.linspace(-5, 5, knots, device=x.device)
+    phi0 = torch.exp(-0.5 * t ** 2)
+    xt = (x @ A)[..., None] * t  # (N, slices, knots)
+    err = (torch.cos(xt).mean(0) - phi0) ** 2 + torch.sin(xt).mean(0) ** 2
+    return (torch.trapezoid(err * phi0, t, dim=-1) * len(x)).mean()
+
+
 def target_features(enc: Encoder, x: torch.Tensor) -> torch.Tensor:
     f = enc(x)
     return F.layer_norm(f, (f.shape[-1],))
@@ -343,6 +357,9 @@ def main() -> None:
     ap.add_argument("--fvar-gamma", type=float, default=0.5, help="Frame-variance hinge target std")
     ap.add_argument("--frozen-target", action="store_true",
                     help="ticket 09: target encoder stays at its random init (no EMA); scores the context encoder")
+    ap.add_argument("--sigreg", type=float, default=0.0,
+                    help="ticket 09: LeJEPA-style λ; targets = the online encoder's own full-Frame head output (no EMA,"
+                         " no stop-gradient), loss (1-λ)·pred + λ·SIGReg on those tokens; scores the context encoder")
     ap.add_argument("--jepa", type=float, default=1.0, help="I-JEPA loss weight (0 = IDM-only control)")
     ap.add_argument("--idm", type=float, default=0.0, help="ticket 09: inverse-dynamics loss weight")
     ap.add_argument("--idm-gap", type=int, default=6, help="Ticks between the two Frames of an IDM pair")
@@ -373,7 +390,9 @@ def main() -> None:
     n_enc = sum(p.numel() for p in enc.parameters())
     n_pred = sum(p.numel() for p in pred.parameters())
     print(f"device {dev}; encoder {n_enc:,} params, predictor {n_pred:,}", flush=True)
-    scored = enc if a.frozen_target else tgt  # the encoder diagnostics, readout and target.pt use
+    if a.sigreg and (a.frozen_target or a.idm):
+        raise SystemExit("--sigreg is screened alone")
+    scored = enc if (a.frozen_target or a.sigreg) else tgt  # the encoder diagnostics, readout and target.pt use
     idm = None
     if a.idm > 0:
         pairs = PairSampler(tr_es, a.seed, 13, a.idm_gap, a.idm_target)
@@ -400,11 +419,11 @@ def main() -> None:
     logf = open(out / "log.csv", "w", newline="")
     log = csv.writer(logf)
     log.writerow(["step", "loss", "loss_car", "loss_bg", "pred_std", "lr", "ema", "ctx_tokens", "car_hidden",
-                  "frames_per_s", "fvar_hinge", "idm_loss", "idm_r2"])
+                  "frames_per_s", "fvar_hinge", "idm_loss", "idm_r2", "sigreg"])
     diagf = open(out / "diag.jsonl", "w")
     t0 = time.time()
     t_last, s_last = t0, 0
-    acc = {"loss": 0.0, "car": 0.0, "bg": 0.0, "ncar": 0.0, "nbg": 0.0, "pstd": 0.0, "hid": 0.0, "k": 0.0, "fv": 0.0, "idm": 0.0, "n": 0}
+    acc = {"loss": 0.0, "car": 0.0, "bg": 0.0, "ncar": 0.0, "nbg": 0.0, "pstd": 0.0, "hid": 0.0, "k": 0.0, "fv": 0.0, "idm": 0.0, "sr": 0.0, "n": 0}
     t_data = 0.0
     for s in range(a.steps + 1):
         if s % a.eval_every == 0 or s == a.steps:
@@ -431,9 +450,13 @@ def main() -> None:
         x = C.to_x(torch.from_numpy(frames).to(dev))
         ci = torch.from_numpy(ctx_idx).to(dev)
         ti = torch.from_numpy(tgt_idx).to(dev)
-        with torch.no_grad():
-            h = target_features(tgt, x)  # (B, 64, D)
+        if a.sigreg:
+            h = enc(x)  # (B, 64, D) raw head output, online, with gradients
             ht = torch.gather(h, 1, ti.reshape(B, M * T, 1).expand(-1, -1, h.shape[-1])).reshape(B * M, T, -1)
+        else:
+            with torch.no_grad():
+                h = target_features(tgt, x)  # (B, 64, D)
+                ht = torch.gather(h, 1, ti.reshape(B, M * T, 1).expand(-1, -1, h.shape[-1])).reshape(B * M, T, -1)
         z = enc(x, ci)  # (B, K, D)
         K = z.shape[1]
         zp = pred(z.repeat_interleave(M, 0), ci.repeat_interleave(M, 0), ti.reshape(B * M, T))
@@ -441,6 +464,10 @@ def main() -> None:
         loss = err.mean()
         is_car = torch.from_numpy(np.take_along_axis(car, tgt_idx.reshape(B, -1), 1).reshape(B * M, T)).to(dev)
         total = a.jepa * loss
+        sr = torch.zeros((), device=dev)
+        if a.sigreg:
+            sr = sigreg(h.reshape(-1, h.shape[-1]), s)
+            total = (1 - a.sigreg) * loss + a.sigreg * sr
         fv = torch.zeros((), device=dev)
         if a.fvar > 0:
             # std of each channel across the batch at each grid position, over the Frames whose context holds it
@@ -489,18 +516,19 @@ def main() -> None:
             acc["k"] += K
             acc["fv"] += float(fv)
             acc["idm"] += float(li)
+            acc["sr"] += float(sr)
             acc["n"] += 1
         if (s + 1) % 100 == 0:
             n = acc["n"]
             fps = (s + 1 - s_last) * a.batch / (time.time() - t_last)
             row = [s + 1, acc["loss"] / n, acc["car"] / max(acc["ncar"], 1), acc["bg"] / max(acc["nbg"], 1),
                    acc["pstd"] / n, lr, m, acc["k"] / n, acc["hid"] / n, fps, acc["fv"] / n,
-                   acc["idm"] / n, 1 - acc["idm"] / n]
+                   acc["idm"] / n, 1 - acc["idm"] / n, acc["sr"] / n]
             log.writerow([f"{v:.6g}" if isinstance(v, float) else v for v in row])
             logf.flush()
             if (s + 1) % 500 == 0:
                 print(f"  step {s + 1}: loss {row[1]:.4f} (car {row[2]:.4f}, bg {row[3]:.4f})  pstd {row[4]:.3f}  "
-                      f"ctx {row[7]:.1f}  car hidden {row[8]:.2f}  " + (f"idm R² {row[12]:.2f}  " if idm is not None else "") + f"{fps:.0f} Frames/s (data {t_data / (time.time() - t0):.0%})",
+                      f"ctx {row[7]:.1f}  car hidden {row[8]:.2f}  " + (f"idm R² {row[12]:.2f}  " if idm is not None else "") + (f"sigreg {row[13]:.3f}  " if a.sigreg else "") + f"{fps:.0f} Frames/s (data {t_data / (time.time() - t0):.0%})",
                       flush=True)
             acc = {k: 0.0 for k in acc}
             acc["n"] = 0
