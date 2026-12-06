@@ -28,3 +28,18 @@ Check: one objective with screen and 30k numbers that keeps the car (or a docume
 
 ## Comments
 - 2026-12-06: added the IDM candidate after reading H-JEPA. The rest of H-JEPA doesn't fit here: its upper levels are meant to drop fast detail, and its encoder gives one [CLS] vector, not a grid. It's relevant later as a predictor (PLAN §10a "Later, separate idea"), not for `jepa-v1`.
+- **Progress (2026-12-06).** [`jepa_proto.py`](../prototypes/jepa_proto.py) gains `--frozen-target` (no EMA; diagnostics, readout and `target.pt` score the context encoder) and `--idm W --idm-gap K --idm-target steer|both` (`PairSampler`: Frames t, t + K of one train episode; `IDMHead`: 2 convs + avg/max pool, 74 k params; target = mean `executed` steer over the gap, normalised). IDM costs ~330 Frames/s vs ~520 (an extra full-Frame encoder pass with gradients).
+  - Target sanity check, from States, no pictures: mean steer over the gap is a function of heading change and distance (R² 1.00 at K = 1–10); at K = 6 the median heading change is 19° and the car moves ≈ 4 px. So an IDM failure means the encoder, not an impossible target.
+  - Pilots (1.5k steps, `--car off`): IDM 0.1 doesn't learn in 500 steps (R² ≈ 0). **IDM 10 reaches R² 0.98 and Pose readout MLP 0.65 m / 3.7° p95** (context encoder; EMA target 0.77 m / 3.9°), the first variant to keep the car. But car contrast stays ≈ 1.0 (the diagnostic misses this encoder), and the I-JEPA loss rises to ≈ 0.45, so IDM dominates.
+  - Queued 8k screens: `s8k_frozen`, `s8k_idm10`, `s8k_idm1`.
+- **8k screens (2026-12-06)**, all `--car off`, Pose readout MLP gate tier:
+
+  | variant | MLP pos / head p95 | MLP max | ridge pos / head p95 | contrast end | min |
+  |---|---|---|---|---|---|
+  | `vae-v1` reference | 0.24 m / 1.7° | – | 1.45 m / 22° | – | – |
+  | I-JEPA car bias off (ticket 03) | 1.07 m / 19.8° | – | 1.87 m / 104° | 1.39 | 33 |
+  | `s8k_frozen` | 0.55 m / 6.1° | 2.66 m / 180° | 1.24 m / 33° | 1.71 | 32 |
+  | **`s8k_idm10`** | **0.20 m / 2.7°** | 2.21 m / 24° | 1.00 m / 7.3° | 1.61 | 51 |
+  | `s8k_idm1` | 0.97 m / 6.7° | 7.16 m / 177° | 3.82 m / 29° | 1.26 | 54 |
+
+  IDM 10 beats `vae-v1` on position p95 and is close on heading. Its max errors are too large, and it's far more linear than `vae-v1`. Colour Probes: IDM 10 holds on `no_kerb` (1.54 m / 4.1°) and breaks on the other three (7–13 m); every other variant breaks on all four. Frozen target keeps the car too (contrast rises from 1.11 at 2k to 1.71) but at 3–4× the `vae-v1` heading error, with some 180° flips. IDM 1 stays collapsed until ≈ 2k (IDM R² 0, rank 4.4), then catches up too late. Open: in IDM runs the I-JEPA loss stays at 0.2–0.45 (vs ≈ 0.005 without IDM), so IDM does the work. Next screens proposed: IDM only (I-JEPA loss off) as the control, and frozen target + IDM 10.
