@@ -43,3 +43,12 @@ Check: one objective with screen and 30k numbers that keeps the car (or a docume
   | `s8k_idm1` | 0.97 m / 6.7° | 7.16 m / 177° | 3.82 m / 29° | 1.26 | 54 |
 
   IDM 10 beats `vae-v1` on position p95 and is close on heading. Its max errors are too large, and it's far more linear than `vae-v1`. Colour Probes: IDM 10 holds on `no_kerb` (1.54 m / 4.1°) and breaks on the other three (7–13 m); every other variant breaks on all four. Frozen target keeps the car too (contrast rises from 1.11 at 2k to 1.71) but at 3–4× the `vae-v1` heading error, with some 180° flips. IDM 1 stays collapsed until ≈ 2k (IDM R² 0, rank 4.4), then catches up too late. Open: in IDM runs the I-JEPA loss stays at 0.2–0.45 (vs ≈ 0.005 without IDM), so IDM does the work. Next screens proposed: IDM only (I-JEPA loss off) as the control, and frozen target + IDM 10.
+- **Control screens (2026-12-06)**, `--jepa W` added (I-JEPA loss weight). Also fixed: `--vicreg` overwrote `total` (dropped the other terms); no past run used it.
+
+  | 8k screen | MLP pos / head p95 | MLP max | ridge pos / head p95 | `no_kerb` | `brown_grass` | I-JEPA loss end |
+  |---|---|---|---|---|---|---|
+  | I-JEPA + IDM 10 (`s8k_idm10`) | 0.20 m / 2.7° | 2.21 m / 24° | 1.00 m / 7.3° | 1.54 m / 4.1° | 7.22 m / 29° | 0.22 |
+  | **IDM only** (`s8k_idmonly`, `--jepa 0`) | **0.19 m / 2.9°** | 3.81 m / 14° | **0.66 m / 5.8°** | **0.67 m / 4.7°** | **3.79 m / 22°** | – |
+  | frozen target + IDM 10 (`s8k_frozen_idm10`) | 0.20 m / 2.8° | 5.66 m / 20° | 0.73 m / 5.8° | 1.39 m / 5.2° | 9.09 m / 58° | 0.0047 |
+
+  All three IDM variants tie on MLP p95 (≈ 0.2 m, beating `vae-v1`'s 0.24 m; heading 2.7–2.9° vs 1.7°). None meets the max limits. The I-JEPA loss adds nothing measurable: IDM alone is as good on the gate tier and better on ridge and the colour Probes. With the frozen target the I-JEPA loss does its job (0.0047, vs 0.22 with the EMA target), yet still adds nothing and its Probes are worse. `light_road` and `blue_car` break every variant. **Reading: IDM keeps the car; no JEPA objective tried keeps it on its own (best: frozen target, 0.55 m / 6.1°) or improves on IDM when combined.** Not yet screened: 4 px patches, car-centred crops, SIGReg.

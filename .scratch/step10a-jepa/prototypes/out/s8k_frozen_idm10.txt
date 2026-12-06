@@ -1,0 +1,120 @@
+device mps; encoder 2,712,800 params, predictor 453,920
+IDM head 73,985 params; gap 6, target steer (mean [-0.], std [0.593])
+[     0]   0.0 min  gstd 0.10/0.16  afstd 0.093  contrast 2.33  rank 22.1/21.2  ridge 2.68 m 135°
+  step 500: loss 0.0296 (car 0.0758, bg 0.0260)  pstd 0.052  ctx 17.4  car hidden 0.45  idm R² 0.95  336 Frames/s (data 6%)
+  step 1000: loss 0.0215 (car 0.0695, bg 0.0179)  pstd 0.097  ctx 16.5  car hidden 0.46  idm R² 0.97  339 Frames/s (data 6%)
+  step 1500: loss 0.0135 (car 0.0604, bg 0.0101)  pstd 0.128  ctx 17.5  car hidden 0.44  idm R² 0.98  337 Frames/s (data 6%)
+  step 2000: loss 0.0115 (car 0.0573, bg 0.0081)  pstd 0.135  ctx 17.1  car hidden 0.45  idm R² 0.98  340 Frames/s (data 6%)
+[  2000]  12.7 min  gstd 0.17/0.52  afstd 0.491  contrast 1.72  rank 14.2/13.9  ridge 1.84 m 20°
+  step 2500: loss 0.0088 (car 0.0542, bg 0.0054)  pstd 0.145  ctx 17.6  car hidden 0.45  idm R² 0.99  312 Frames/s (data 7%)
+  step 3000: loss 0.0079 (car 0.0534, bg 0.0045)  pstd 0.147  ctx 16.9  car hidden 0.45  idm R² 0.99  330 Frames/s (data 7%)
+  step 3500: loss 0.0069 (car 0.0524, bg 0.0035)  pstd 0.151  ctx 16.9  car hidden 0.45  idm R² 0.99  338 Frames/s (data 7%)
+  step 4000: loss 0.0065 (car 0.0525, bg 0.0030)  pstd 0.153  ctx 16.0  car hidden 0.46  idm R² 0.99  342 Frames/s (data 7%)
+[  4000]  25.5 min  gstd 0.17/0.47  afstd 0.479  contrast 1.66  rank 14.1/13.6  ridge 1.62 m 14°
+  step 4500: loss 0.0060 (car 0.0511, bg 0.0026)  pstd 0.154  ctx 16.1  car hidden 0.46  idm R² 0.99  343 Frames/s (data 7%)
+  step 5000: loss 0.0055 (car 0.0506, bg 0.0022)  pstd 0.155  ctx 17.8  car hidden 0.44  idm R² 0.99  336 Frames/s (data 7%)
+  step 5500: loss 0.0054 (car 0.0509, bg 0.0020)  pstd 0.156  ctx 16.3  car hidden 0.46  idm R² 0.99  343 Frames/s (data 7%)
+  step 6000: loss 0.0050 (car 0.0500, bg 0.0016)  pstd 0.157  ctx 17.6  car hidden 0.45  idm R² 0.99  337 Frames/s (data 7%)
+[  6000]  38.1 min  gstd 0.17/0.51  afstd 0.489  contrast 1.69  rank 14.7/14.2  ridge 1.56 m 14°
+  step 6500: loss 0.0048 (car 0.0504, bg 0.0014)  pstd 0.158  ctx 17.7  car hidden 0.45  idm R² 0.99  336 Frames/s (data 7%)
+  step 7000: loss 0.0048 (car 0.0503, bg 0.0014)  pstd 0.158  ctx 16.4  car hidden 0.45  idm R² 0.99  343 Frames/s (data 7%)
+  step 7500: loss 0.0047 (car 0.0496, bg 0.0014)  pstd 0.158  ctx 17.0  car hidden 0.45  idm R² 0.99  337 Frames/s (data 7%)
+  step 8000: loss 0.0047 (car 0.0496, bg 0.0013)  pstd 0.157  ctx 17.5  car hidden 0.44  idm R² 0.99  332 Frames/s (data 7%)
+[  8000]  50.8 min  gstd 0.17/0.52  afstd 0.502  contrast 1.67  rank 15.0/14.4  ridge 1.65 m 13°
+mlp   clean: pos p50 0.073 p95 0.199 max 5.66 m   head p50 0.5 p95 2.8 max 20°
+ridge clean: pos p50 0.273 p95 0.727 max 8.20 m   head p50 1.4 p95 5.8 max 71°
+{
+ "name": "s8k_frozen_idm10",
+ "encoder_params": 2712800,
+ "predictor_params": 453920,
+ "train_minutes": 50.81012371381124,
+ "frames_per_s": 335.89106696127953,
+ "readout": {
+  "lambda": 0.01,
+  "ridge": {
+   "clean": {
+    "pos_p50": 0.27251119408903346,
+    "pos_p95": 0.7266895049491539,
+    "pos_max": 8.203045123366453,
+    "head_p50": 1.4372860065082478,
+    "head_p95": 5.7664711157962545,
+    "head_max": 70.81318011346714
+   },
+   "brown_grass": {
+    "pos_p50": 3.377784439486274,
+    "pos_p95": 9.53528332933479,
+    "pos_max": 20.033434505077427,
+    "head_p50": 26.76779847812693,
+    "head_p95": 117.36489724067033,
+    "head_max": 179.41984816471307
+   },
+   "light_road": {
+    "pos_p50": 11.053889748480355,
+    "pos_p95": 19.60186467211415,
+    "pos_max": 25.443405278320036,
+    "head_p50": 55.91512833285205,
+    "head_p95": 172.97359820633216,
+    "head_max": 179.9285612455842
+   },
+   "blue_car": {
+    "pos_p50": 6.24887527450989,
+    "pos_p95": 14.29581188770035,
+    "pos_max": 20.648694553075387,
+    "head_p50": 99.7810913301951,
+    "head_p95": 174.55035255951904,
+    "head_max": 179.98659540236932
+   },
+   "no_kerb": {
+    "pos_p50": 0.7313308228545037,
+    "pos_p95": 2.2103896603795796,
+    "pos_max": 8.908724338017787,
+    "head_p50": 4.763314697817256,
+    "head_p95": 21.989412260230658,
+    "head_max": 178.80932443373757
+   }
+  },
+  "mlp": {
+   "clean": {
+    "pos_p50": 0.07333172769161697,
+    "pos_p95": 0.1993209834350859,
+    "pos_max": 5.65907212857934,
+    "head_p50": 0.5245079627607621,
+    "head_p95": 2.7726576341266735,
+    "head_max": 19.596338450137136
+   },
+   "brown_grass": {
+    "pos_p50": 2.632733768320934,
+    "pos_p95": 9.093304166121113,
+    "pos_max": 14.887864384618315,
+    "head_p50": 5.755631292422805,
+    "head_p95": 57.86474228851173,
+    "head_max": 179.74930975974644
+   },
+   "light_road": {
+    "pos_p50": 9.695707857917455,
+    "pos_p95": 14.101945096096566,
+    "pos_max": 16.207695629292182,
+    "head_p50": 40.218160729297026,
+    "head_p95": 174.6720631406468,
+    "head_max": 179.9430778982313
+   },
+   "blue_car": {
+    "pos_p50": 4.810135299958937,
+    "pos_p95": 12.26023987950269,
+    "pos_max": 19.940212514680372,
+    "head_p50": 117.26617075472831,
+    "head_p95": 172.65608013366256,
+    "head_max": 179.99565847374987
+   },
+   "no_kerb": {
+    "pos_p50": 0.29557212538935046,
+    "pos_p95": 1.3868800441202662,
+    "pos_max": 8.003207584782162,
+    "head_p50": 1.0853873931588978,
+    "head_p95": 5.161551955998351,
+    "head_max": 166.3830826389887
+   }
+  },
+  "seconds": 99.73193192481995
+ }
+}
