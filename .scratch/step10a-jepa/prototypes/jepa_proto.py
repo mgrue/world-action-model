@@ -3,6 +3,7 @@
     uv run python .scratch/step10a-jepa/prototypes/jepa_proto.py --name base [--steps 30000] [--car partial|off|full]
         [--width 192 --depth 6 --heads 3] [--pred-width 96 --pred-depth 4] [--out-dim 32] [--vicreg 0.0]
         [--batch 128] [--lr 5e-4] [--eval-every 1000] [--readout]
+        [--frozen-target] [--idm 0.1 --idm-gap 6 --idm-target steer|both]   (ticket 09 candidates)
 
 Throwaway. Starting recipe from research/02 ("Recommended starting recipe"). Writes
 prototypes/out/jepa_<name>/{log.csv, diag.jsonl, result.json, target.pt}.
@@ -118,6 +119,58 @@ class Predictor(nn.Module):
         for b in self.blocks:
             x = b(x, c, s)
         return self.out(self.norm(x[:, -T:]))
+
+
+class IDMHead(nn.Module):
+    """Ticket 09: reads the mean executed action over a gap from the grids of two Frames of one episode.
+    Weak on purpose (2 convs, avg+max pool) so the features carry the work; discarded after training."""
+
+    def __init__(self, dim: int, out: int, width: int = 64) -> None:
+        super().__init__()
+        self.conv = nn.Sequential(nn.Conv2d(2 * dim, width, 3, padding=1), nn.GELU(),
+                                  nn.Conv2d(width, width, 3, stride=2, padding=1), nn.GELU())
+        self.out = nn.Linear(2 * width, out)
+
+    def forward(self, ga: torch.Tensor, gb: torch.Tensor) -> torch.Tensor:
+        """ga, gb (n, 64, D) grids at ticks t and t + gap. Returns (n, out)."""
+        n = len(ga)
+        h = self.conv(torch.cat([ga, gb], -1).transpose(1, 2).reshape(n, -1, G, G)).flatten(2)
+        return self.out(torch.cat([h.mean(-1), h.amax(-1)], -1))
+
+
+class PairSampler:
+    """Ticket 09: Frames t and t + gap of one train episode, uniform over valid (episode, t), with car masks
+    and the per-channel normalised mean `executed` action over ticks [t, t + gap)."""
+
+    def __init__(self, es, seed: int, stream: int, gap: int, target: str) -> None:
+        self.es, self.gap = es, gap
+        self.rng = np.random.default_rng([seed, stream])
+        self.ch = [0] if target == "steer" else [0, 1]
+        ex = es.arrays["executed"].astype(np.float64)[..., self.ch]  # (E, T, C)
+        cs = np.concatenate([np.zeros_like(ex[:, :1]), np.cumsum(ex, 1)], 1)
+        self.y = (cs[:, gap:] - cs[:, :-gap]) / gap  # (E, T - gap + 1, C), start tick t
+        L = es.arrays["length"].astype(np.int64)
+        self.n_valid = L - gap + 1
+        self.offsets = np.concatenate([[0], np.cumsum(self.n_valid)])
+        allv = np.concatenate([self.y[e, : self.n_valid[e]] for e in range(len(L))])
+        self.mu, self.sd = allv.mean(0), allv.std(0)
+        self._bg: dict[int, np.ndarray] = {}
+
+    def batch(self, n: int):
+        idx = self.rng.integers(self.offsets[-1], size=n)
+        frames = np.empty((2 * n, 64, 64, 3), np.uint8)
+        bgs = np.empty_like(frames)
+        y = np.empty((n, len(self.ch)), np.float32)
+        for j, i in enumerate(idx):
+            e = int(np.searchsorted(self.offsets, i, side="right")) - 1
+            t = int(i - self.offsets[e])
+            rp = self.es.render_params(e)
+            if e not in self._bg:
+                self._bg[e] = cc.background(self.es.track, rp)
+            frames[j], frames[n + j] = self.es._render(e, t, rp), self.es._render(e, t + self.gap, rp)
+            bgs[j] = bgs[n + j] = self._bg[e]
+            y[j] = (self.y[e, t] - self.mu) / self.sd
+        return frames, cc.car_region(frames, bgs), y
 
 
 def target_features(enc: Encoder, x: torch.Tensor) -> torch.Tensor:
@@ -288,6 +341,11 @@ def main() -> None:
     ap.add_argument("--ema-fixed", type=float, default=None, help="constant EMA momentum instead of the ramp")
     ap.add_argument("--fvar", type=float, default=0.0, help="Frame-variance hinge coefficient (position-centred)")
     ap.add_argument("--fvar-gamma", type=float, default=0.5, help="Frame-variance hinge target std")
+    ap.add_argument("--frozen-target", action="store_true",
+                    help="ticket 09: target encoder stays at its random init (no EMA); scores the context encoder")
+    ap.add_argument("--idm", type=float, default=0.0, help="ticket 09: inverse-dynamics loss weight")
+    ap.add_argument("--idm-gap", type=int, default=6, help="Ticks between the two Frames of an IDM pair")
+    ap.add_argument("--idm-target", choices=["steer", "both"], default="steer")
     ap.add_argument("--eval-every", type=int, default=1000)
     ap.add_argument("--n-diag", type=int, default=2048)
     ap.add_argument("--readout", action="store_true", help="full Pose readout (ticket 01) at the end")
@@ -314,9 +372,17 @@ def main() -> None:
     n_enc = sum(p.numel() for p in enc.parameters())
     n_pred = sum(p.numel() for p in pred.parameters())
     print(f"device {dev}; encoder {n_enc:,} params, predictor {n_pred:,}", flush=True)
+    scored = enc if a.frozen_target else tgt  # the encoder diagnostics, readout and target.pt use
+    idm = None
+    if a.idm > 0:
+        pairs = PairSampler(tr_es, a.seed, 13, a.idm_gap, a.idm_target)
+        idm = IDMHead(a.out_dim, len(pairs.ch)).to(dev)
+        print(f"IDM head {sum(p.numel() for p in idm.parameters()):,} params; gap {a.idm_gap}, target "
+              f"{a.idm_target} (mean {pairs.mu.round(3)}, std {pairs.sd.round(3)})", flush=True)
+    trained = [m for m in (enc, pred, idm) if m is not None]
 
     decay, no_decay = [], []
-    for m in (enc, pred):
+    for m in trained:
         for n, p in m.named_parameters():
             (no_decay if p.ndim < 2 else decay).append(p)
     opt = torch.optim.AdamW([{"params": decay}, {"params": no_decay, "weight_decay": 0.0}], lr=a.lr, betas=(0.9, 0.95))
@@ -333,16 +399,17 @@ def main() -> None:
     logf = open(out / "log.csv", "w", newline="")
     log = csv.writer(logf)
     log.writerow(["step", "loss", "loss_car", "loss_bg", "pred_std", "lr", "ema", "ctx_tokens", "car_hidden",
-                  "frames_per_s", "fvar_hinge"])
+                  "frames_per_s", "fvar_hinge", "idm_loss", "idm_r2"])
     diagf = open(out / "diag.jsonl", "w")
     t0 = time.time()
     t_last, s_last = t0, 0
-    acc = {"loss": 0.0, "car": 0.0, "bg": 0.0, "ncar": 0.0, "nbg": 0.0, "pstd": 0.0, "hid": 0.0, "k": 0.0, "fv": 0.0, "n": 0}
+    acc = {"loss": 0.0, "car": 0.0, "bg": 0.0, "ncar": 0.0, "nbg": 0.0, "pstd": 0.0, "hid": 0.0, "k": 0.0, "fv": 0.0, "idm": 0.0, "n": 0}
     t_data = 0.0
     for s in range(a.steps + 1):
         if s % a.eval_every == 0 or s == a.steps:
-            tgt.eval()
-            d = diagnostics(encode_all(tgt, d_u8, dev), d_car, d_st, len(dframes) // 2)
+            scored.eval()
+            d = diagnostics(encode_all(scored, d_u8, dev), d_car, d_st, len(dframes) // 2)
+            scored.train()
             d.update(step=s, minutes=(time.time() - t0) / 60)
             diagf.write(json.dumps(d) + "\n")
             diagf.flush()
@@ -352,7 +419,10 @@ def main() -> None:
         if s == a.steps:
             break
         td = time.time()
-        frames, carpx = sampler.batch(a.batch)
+        if idm is not None:
+            frames, carpx, y_idm = pairs.batch(a.batch // 2)  # [Frames t | Frames t + gap]
+        else:
+            frames, carpx = sampler.batch(a.batch)
         car = car_patches(carpx)
         ctx_idx, tgt_idx, _biased, hidden = sample_masks(car, mrng, a.car, a.p_car)
         t_data += time.time() - td
@@ -382,6 +452,12 @@ def main() -> None:
             var = (((grid - mu) ** 2) * cnt).sum(0) / (n_p - 1).clamp(min=1)
             fv = F.relu(a.fvar_gamma - torch.sqrt(var[ok] + 1e-4)).mean()
             total = total + a.fvar * fv
+        li = torch.zeros((), device=dev)
+        if idm is not None:
+            g = F.layer_norm(enc(x), (z.shape[-1],))  # full Frames, the grid the readout scores
+            n = B // 2
+            li = ((idm(g[:n], g[n:]) - torch.from_numpy(y_idm).to(dev)) ** 2).mean()
+            total = total + a.idm * li
         if a.vicreg > 0 and is_car.any():
             zc = zp[is_car]
             total = loss + a.vicreg * F.relu(1 - torch.sqrt(zc.var(0) + 1e-4)).mean()
@@ -393,9 +469,10 @@ def main() -> None:
                 g["weight_decay"] = wd
         opt.zero_grad(set_to_none=True)
         total.backward()
-        torch.nn.utils.clip_grad_norm_(list(enc.parameters()) + list(pred.parameters()), 1.0)
+        torch.nn.utils.clip_grad_norm_([p for m_ in trained for p in m_.parameters()], 1.0)
         opt.step()
-        m = a.ema_fixed if a.ema_fixed is not None else a.ema[0] + (a.ema[1] - a.ema[0]) * s / a.steps
+        m = 1.0 if a.frozen_target else (
+            a.ema_fixed if a.ema_fixed is not None else a.ema[0] + (a.ema[1] - a.ema[0]) * s / a.steps)
         with torch.no_grad():
             for pt, pe in zip(tgt.parameters(), enc.parameters()):
                 pt.mul_(m).add_(pe.detach(), alpha=1 - m)
@@ -410,27 +487,32 @@ def main() -> None:
             acc["hid"] += float(hidden.mean())
             acc["k"] += K
             acc["fv"] += float(fv)
+            acc["idm"] += float(li)
             acc["n"] += 1
         if (s + 1) % 100 == 0:
             n = acc["n"]
             fps = (s + 1 - s_last) * a.batch / (time.time() - t_last)
             row = [s + 1, acc["loss"] / n, acc["car"] / max(acc["ncar"], 1), acc["bg"] / max(acc["nbg"], 1),
-                   acc["pstd"] / n, lr, m, acc["k"] / n, acc["hid"] / n, fps, acc["fv"] / n]
+                   acc["pstd"] / n, lr, m, acc["k"] / n, acc["hid"] / n, fps, acc["fv"] / n,
+                   acc["idm"] / n, 1 - acc["idm"] / n]
             log.writerow([f"{v:.6g}" if isinstance(v, float) else v for v in row])
             logf.flush()
             if (s + 1) % 500 == 0:
                 print(f"  step {s + 1}: loss {row[1]:.4f} (car {row[2]:.4f}, bg {row[3]:.4f})  pstd {row[4]:.3f}  "
-                      f"ctx {row[7]:.1f}  car hidden {row[8]:.2f}  {fps:.0f} Frames/s (data {t_data / (time.time() - t0):.0%})",
+                      f"ctx {row[7]:.1f}  car hidden {row[8]:.2f}  " + (f"idm R² {row[12]:.2f}  " if idm is not None else "") + f"{fps:.0f} Frames/s (data {t_data / (time.time() - t0):.0%})",
                       flush=True)
             acc = {k: 0.0 for k in acc}
             acc["n"] = 0
             t_last, s_last = time.time(), s + 1
     train_min = (time.time() - t0) / 60
-    torch.save({"target": tgt.state_dict(), "args": vars(a)}, out / "target.pt")
+    # "target" holds the scored encoder (the context encoder with --frozen-target), as readout_ckpt.py expects
+    torch.save({"target": scored.state_dict(), "scored": "context" if a.frozen_target else "target",
+                "context": enc.state_dict(), "args": vars(a)}, out / "target.pt")
     res = {"name": a.name, "args": vars(a), "encoder_params": n_enc, "predictor_params": n_pred,
            "train_minutes": train_min, "frames_per_s": a.steps * a.batch / (train_min * 60)}
     if a.readout:
-        res["readout"] = pose_readout(tgt, tr_es, va_es, dev)
+        scored.eval()
+        res["readout"] = pose_readout(scored, tr_es, va_es, dev)
     (out / "result.json").write_text(json.dumps(res, indent=1))
     print(json.dumps({k: v for k, v in res.items() if k != "args"}, indent=1))
 

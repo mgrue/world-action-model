@@ -1,0 +1,38 @@
+{
+ "name": "smoke_idm10",
+ "args": {
+  "name": "smoke_idm10",
+  "steps": 1500,
+  "batch": 128,
+  "car": "off",
+  "p_car": 0.5,
+  "width": 192,
+  "depth": 6,
+  "heads": 3,
+  "pred_width": 96,
+  "pred_depth": 4,
+  "out_dim": 32,
+  "lr": 0.0005,
+  "ema": [
+   0.996,
+   1.0
+  ],
+  "vicreg": 0.0,
+  "ema_fixed": null,
+  "fvar": 0.0,
+  "fvar_gamma": 0.5,
+  "frozen_target": false,
+  "idm": 10.0,
+  "idm_gap": 6,
+  "idm_target": "steer",
+  "eval_every": 750,
+  "n_diag": 512,
+  "readout": false,
+  "seed": 0,
+  "device": null
+ },
+ "encoder_params": 2712800,
+ "predictor_params": 453920,
+ "train_minutes": 9.887542819976806,
+ "frames_per_s": 323.6395592173533
+}
