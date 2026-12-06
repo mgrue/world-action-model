@@ -1,0 +1,175 @@
+device mps; encoder 2,712,800 params, predictor 453,920
+IDM head 73,985 params; gap 6, target steer (mean [-0.], std [0.593])
+[     0]   0.0 min  gstd 0.10/0.16  afstd 0.093  contrast 2.33  rank 22.1/21.2  ridge 2.68 m 135°
+  step 500: loss 1.7238 (car 1.5714, bg 1.7374)  pstd 0.283  ctx 17.4  car hidden 0.45  idm R² 0.94  334 Frames/s (data 7%)
+  step 1000: loss 1.5783 (car 1.4231, bg 1.5920)  pstd 0.303  ctx 16.5  car hidden 0.46  idm R² 0.97  339 Frames/s (data 7%)
+  step 1500: loss 1.5588 (car 1.4312, bg 1.5705)  pstd 0.302  ctx 17.5  car hidden 0.44  idm R² 0.97  338 Frames/s (data 7%)
+  step 2000: loss 1.5479 (car 1.4376, bg 1.5589)  pstd 0.265  ctx 17.1  car hidden 0.45  idm R² 0.98  337 Frames/s (data 7%)
+[  2000]  12.8 min  gstd 0.28/0.67  afstd 0.725  contrast 1.35  rank 12.5/12.2  ridge 2.61 m 19°
+  step 2500: loss 1.5551 (car 1.4221, bg 1.5681)  pstd 0.291  ctx 17.6  car hidden 0.45  idm R² 0.98  335 Frames/s (data 7%)
+  step 3000: loss 1.5996 (car 1.4383, bg 1.6134)  pstd 0.262  ctx 16.9  car hidden 0.45  idm R² 0.98  324 Frames/s (data 7%)
+  step 3500: loss 1.5458 (car 1.4262, bg 1.5591)  pstd 0.267  ctx 16.9  car hidden 0.45  idm R² 0.99  331 Frames/s (data 7%)
+  step 4000: loss 1.5367 (car 1.4320, bg 1.5474)  pstd 0.235  ctx 16.0  car hidden 0.46  idm R² 0.99  336 Frames/s (data 7%)
+[  4000]  26.1 min  gstd 0.13/0.50  afstd 0.621  contrast 1.36  rank 11.8/11.5  ridge 2.44 m 18°
+  step 4500: loss 1.5023 (car 1.4097, bg 1.5111)  pstd 0.263  ctx 16.1  car hidden 0.46  idm R² 0.99  336 Frames/s (data 7%)
+  step 5000: loss 1.4530 (car 1.3855, bg 1.4593)  pstd 0.244  ctx 17.8  car hidden 0.44  idm R² 0.99  329 Frames/s (data 7%)
+  step 5500: loss 1.4456 (car 1.3689, bg 1.4533)  pstd 0.228  ctx 16.3  car hidden 0.46  idm R² 0.99  335 Frames/s (data 7%)
+  step 6000: loss 1.4291 (car 1.3710, bg 1.4355)  pstd 0.248  ctx 17.6  car hidden 0.45  idm R² 0.99  326 Frames/s (data 7%)
+[  6000]  39.0 min  gstd 0.09/0.41  afstd 0.568  contrast 1.34  rank 11.4/11.1  ridge 2.54 m 19°
+  step 6500: loss 1.4176 (car 1.3916, bg 1.4203)  pstd 0.221  ctx 17.7  car hidden 0.45  idm R² 0.99  339 Frames/s (data 7%)
+  step 7000: loss 1.3759 (car 1.3731, bg 1.3777)  pstd 0.209  ctx 16.4  car hidden 0.45  idm R² 0.99  336 Frames/s (data 7%)
+  step 7500: loss 1.3484 (car 1.3607, bg 1.3492)  pstd 0.221  ctx 17.0  car hidden 0.45  idm R² 0.99  331 Frames/s (data 7%)
+  step 8000: loss 1.3586 (car 1.3349, bg 1.3622)  pstd 0.213  ctx 17.5  car hidden 0.44  idm R² 0.99  330 Frames/s (data 7%)
+[  8000]  51.8 min  gstd 0.08/0.37  afstd 0.536  contrast 1.36  rank 11.3/11.0  ridge 2.42 m 20°
+  step 8500: loss 1.3750 (car 1.3358, bg 1.3795)  pstd 0.180  ctx 16.3  car hidden 0.45  idm R² 0.99  330 Frames/s (data 7%)
+  step 9000: loss 1.3232 (car 1.3163, bg 1.3258)  pstd 0.198  ctx 17.4  car hidden 0.43  idm R² 0.99  339 Frames/s (data 7%)
+  step 9500: loss 1.3091 (car 1.3007, bg 1.3114)  pstd 0.182  ctx 17.6  car hidden 0.44  idm R² 0.99  338 Frames/s (data 7%)
+  step 10000: loss 1.2921 (car 1.2826, bg 1.2945)  pstd 0.182  ctx 16.5  car hidden 0.45  idm R² 0.99  335 Frames/s (data 7%)
+[ 10000]  64.5 min  gstd 0.05/0.34  afstd 0.519  contrast 1.37  rank 11.2/10.9  ridge 2.56 m 16°
+  step 10500: loss 1.2708 (car 1.2527, bg 1.2736)  pstd 0.191  ctx 17.5  car hidden 0.44  idm R² 0.99  330 Frames/s (data 7%)
+  step 11000: loss 1.2454 (car 1.2412, bg 1.2470)  pstd 0.172  ctx 16.6  car hidden 0.45  idm R² 0.99  341 Frames/s (data 7%)
+  step 11500: loss 1.2205 (car 1.2326, bg 1.2204)  pstd 0.164  ctx 16.0  car hidden 0.45  idm R² 0.99  345 Frames/s (data 7%)
+  step 12000: loss 1.2120 (car 1.2184, bg 1.2127)  pstd 0.162  ctx 17.6  car hidden 0.44  idm R² 0.99  339 Frames/s (data 6%)
+[ 12000]  77.1 min  gstd 0.06/0.32  afstd 0.515  contrast 1.35  rank 11.0/10.7  ridge 2.93 m 16°
+  step 12500: loss 1.1967 (car 1.2058, bg 1.1973)  pstd 0.143  ctx 17.3  car hidden 0.44  idm R² 0.99  341 Frames/s (data 6%)
+  step 13000: loss 1.1864 (car 1.1949, bg 1.1863)  pstd 0.138  ctx 17.0  car hidden 0.45  idm R² 0.99  339 Frames/s (data 6%)
+  step 13500: loss 1.1742 (car 1.1924, bg 1.1737)  pstd 0.126  ctx 16.8  car hidden 0.45  idm R² 0.99  343 Frames/s (data 6%)
+  step 14000: loss 1.1775 (car 1.1820, bg 1.1778)  pstd 0.119  ctx 17.4  car hidden 0.45  idm R² 0.99  340 Frames/s (data 6%)
+[ 14000]  89.6 min  gstd 0.06/0.33  afstd 0.522  contrast 1.37  rank 11.5/11.2  ridge 2.61 m 17°
+  step 14500: loss 1.1573 (car 1.1694, bg 1.1570)  pstd 0.118  ctx 16.3  car hidden 0.46  idm R² 0.99  343 Frames/s (data 6%)
+  step 15000: loss 1.1276 (car 1.1395, bg 1.1273)  pstd 0.114  ctx 18.3  car hidden 0.44  idm R² 0.99  335 Frames/s (data 6%)
+  step 15500: loss 1.1305 (car 1.1318, bg 1.1311)  pstd 0.105  ctx 16.0  car hidden 0.45  idm R² 0.99  346 Frames/s (data 6%)
+  step 16000: loss 1.1254 (car 1.1255, bg 1.1258)  pstd 0.098  ctx 17.2  car hidden 0.45  idm R² 0.99  340 Frames/s (data 6%)
+[ 16000] 102.1 min  gstd 0.07/0.32  afstd 0.536  contrast 1.37  rank 11.9/11.5  ridge 2.54 m 19°
+  step 16500: loss 1.1083 (car 1.1227, bg 1.1077)  pstd 0.087  ctx 17.2  car hidden 0.45  idm R² 0.99  296 Frames/s (data 6%)
+  step 17000: loss 1.1051 (car 1.1163, bg 1.1047)  pstd 0.080  ctx 16.1  car hidden 0.46  idm R² 0.99  302 Frames/s (data 6%)
+  step 17500: loss 1.0921 (car 1.1089, bg 1.0915)  pstd 0.075  ctx 16.1  car hidden 0.46  idm R² 0.99  341 Frames/s (data 6%)
+  step 18000: loss 1.0917 (car 1.1115, bg 1.0906)  pstd 0.071  ctx 17.6  car hidden 0.46  idm R² 0.99  339 Frames/s (data 6%)
+[ 18000] 115.3 min  gstd 0.09/0.34  afstd 0.547  contrast 1.36  rank 12.1/11.7  ridge 2.64 m 18°
+  step 18500: loss 1.0868 (car 1.1010, bg 1.0861)  pstd 0.061  ctx 16.7  car hidden 0.46  idm R² 0.99  342 Frames/s (data 6%)
+  step 19000: loss 1.0800 (car 1.0977, bg 1.0791)  pstd 0.058  ctx 17.8  car hidden 0.44  idm R² 0.99  331 Frames/s (data 6%)
+  step 19500: loss 1.0816 (car 1.1022, bg 1.0804)  pstd 0.052  ctx 17.1  car hidden 0.46  idm R² 0.99  341 Frames/s (data 6%)
+  step 20000: loss 1.0808 (car 1.0952, bg 1.0801)  pstd 0.051  ctx 16.4  car hidden 0.46  idm R² 0.99  344 Frames/s (data 6%)
+[ 20000] 127.9 min  gstd 0.11/0.37  afstd 0.563  contrast 1.37  rank 12.3/11.9  ridge 2.74 m 17°
+  step 20500: loss 1.0688 (car 1.0867, bg 1.0678)  pstd 0.049  ctx 16.3  car hidden 0.46  idm R² 0.99  344 Frames/s (data 6%)
+  step 21000: loss 1.0676 (car 1.0828, bg 1.0666)  pstd 0.048  ctx 17.5  car hidden 0.46  idm R² 0.99  340 Frames/s (data 6%)
+  step 21500: loss 1.0663 (car 1.0808, bg 1.0653)  pstd 0.046  ctx 16.6  car hidden 0.44  idm R² 0.99  343 Frames/s (data 6%)
+  step 22000: loss 1.0625 (car 1.0766, bg 1.0616)  pstd 0.042  ctx 16.6  car hidden 0.45  idm R² 0.99  343 Frames/s (data 6%)
+[ 22000] 140.6 min  gstd 0.12/0.39  afstd 0.579  contrast 1.35  rank 12.6/12.2  ridge 2.67 m 17°
+  step 22500: loss 1.0619 (car 1.0761, bg 1.0610)  pstd 0.041  ctx 16.6  car hidden 0.45  idm R² 0.99  343 Frames/s (data 6%)
+  step 23000: loss 1.0623 (car 1.0754, bg 1.0614)  pstd 0.041  ctx 17.6  car hidden 0.45  idm R² 0.99  338 Frames/s (data 6%)
+  step 23500: loss 1.0593 (car 1.0736, bg 1.0583)  pstd 0.040  ctx 16.7  car hidden 0.46  idm R² 0.99  342 Frames/s (data 6%)
+  step 24000: loss 1.0580 (car 1.0717, bg 1.0570)  pstd 0.039  ctx 17.1  car hidden 0.46  idm R² 0.99  340 Frames/s (data 6%)
+[ 24000] 153.1 min  gstd 0.14/0.42  afstd 0.598  contrast 1.34  rank 12.8/12.5  ridge 2.56 m 16°
+  step 24500: loss 1.0552 (car 1.0672, bg 1.0545)  pstd 0.038  ctx 18.0  car hidden 0.44  idm R² 0.99  324 Frames/s (data 6%)
+  step 25000: loss 1.0550 (car 1.0669, bg 1.0543)  pstd 0.037  ctx 18.0  car hidden 0.45  idm R² 0.99  328 Frames/s (data 6%)
+  step 25500: loss 1.0552 (car 1.0657, bg 1.0545)  pstd 0.034  ctx 16.2  car hidden 0.46  idm R² 0.99  335 Frames/s (data 6%)
+  step 26000: loss 1.0554 (car 1.0655, bg 1.0547)  pstd 0.034  ctx 16.8  car hidden 0.45  idm R² 1.00  334 Frames/s (data 6%)
+[ 26000] 166.0 min  gstd 0.15/0.45  afstd 0.609  contrast 1.34  rank 13.2/12.8  ridge 2.54 m 17°
+  step 26500: loss 1.0553 (car 1.0650, bg 1.0546)  pstd 0.036  ctx 17.8  car hidden 0.43  idm R² 0.99  328 Frames/s (data 6%)
+  step 27000: loss 1.0549 (car 1.0643, bg 1.0543)  pstd 0.034  ctx 16.3  car hidden 0.44  idm R² 1.00  336 Frames/s (data 6%)
+  step 27500: loss 1.0553 (car 1.0637, bg 1.0547)  pstd 0.034  ctx 17.3  car hidden 0.45  idm R² 0.99  336 Frames/s (data 6%)
+  step 28000: loss 1.0553 (car 1.0640, bg 1.0547)  pstd 0.034  ctx 17.2  car hidden 0.45  idm R² 0.99  339 Frames/s (data 6%)
+[ 28000] 178.8 min  gstd 0.16/0.46  afstd 0.619  contrast 1.34  rank 13.3/12.9  ridge 2.57 m 17°
+  step 28500: loss 1.0543 (car 1.0637, bg 1.0537)  pstd 0.033  ctx 16.9  car hidden 0.46  idm R² 0.99  339 Frames/s (data 6%)
+  step 29000: loss 1.0557 (car 1.0644, bg 1.0551)  pstd 0.033  ctx 17.5  car hidden 0.45  idm R² 1.00  337 Frames/s (data 6%)
+  step 29500: loss 1.0560 (car 1.0651, bg 1.0554)  pstd 0.033  ctx 16.4  car hidden 0.45  idm R² 1.00  340 Frames/s (data 6%)
+  step 30000: loss 1.0566 (car 1.0649, bg 1.0560)  pstd 0.033  ctx 16.9  car hidden 0.45  idm R² 0.99  335 Frames/s (data 6%)
+[ 30000] 191.5 min  gstd 0.17/0.47  afstd 0.623  contrast 1.33  rank 13.4/13.0  ridge 2.60 m 17°
+mlp   clean: pos p50 0.076 p95 0.219 max 2.85 m   head p50 0.5 p95 2.3 max 14°
+ridge clean: pos p50 0.426 p95 1.222 max 6.89 m   head p50 1.8 p95 7.1 max 46°
+{
+ "name": "c30k_idmonly",
+ "encoder_params": 2712800,
+ "predictor_params": 453920,
+ "train_minutes": 191.46217800378798,
+ "frames_per_s": 334.2696749158144,
+ "readout": {
+  "lambda": 0.01,
+  "ridge": {
+   "clean": {
+    "pos_p50": 0.42640815999880316,
+    "pos_p95": 1.2223661289228438,
+    "pos_max": 6.891197863614887,
+    "head_p50": 1.7515547187672857,
+    "head_p95": 7.082514734707619,
+    "head_max": 46.09990565997572
+   },
+   "brown_grass": {
+    "pos_p50": 3.7034503555023797,
+    "pos_p95": 9.136321772901603,
+    "pos_max": 19.102819164538776,
+    "head_p50": 22.020683865749383,
+    "head_p95": 135.12282486007126,
+    "head_max": 179.65483343568553
+   },
+   "light_road": {
+    "pos_p50": 7.41885359491673,
+    "pos_p95": 16.9613325520209,
+    "pos_max": 27.821978296822262,
+    "head_p50": 23.40065253301756,
+    "head_p95": 144.70776333481294,
+    "head_max": 179.94595655699683
+   },
+   "blue_car": {
+    "pos_p50": 7.37980213688911,
+    "pos_p95": 15.64807971295287,
+    "pos_max": 24.61027392043217,
+    "head_p50": 113.11904505104971,
+    "head_p95": 176.23693602569548,
+    "head_max": 179.97703095224136
+   },
+   "no_kerb": {
+    "pos_p50": 1.384486707289244,
+    "pos_p95": 5.532084068323769,
+    "pos_max": 16.732251450992823,
+    "head_p50": 6.098783975268061,
+    "head_p95": 42.83102641121625,
+    "head_max": 179.32860495061774
+   }
+  },
+  "mlp": {
+   "clean": {
+    "pos_p50": 0.07623461942866827,
+    "pos_p95": 0.2186487740473951,
+    "pos_max": 2.8513471941560864,
+    "head_p50": 0.45732515739083457,
+    "head_p95": 2.341620955285038,
+    "head_max": 14.208979261845744
+   },
+   "brown_grass": {
+    "pos_p50": 3.4411557185296395,
+    "pos_p95": 11.014105507191982,
+    "pos_max": 18.300515931480042,
+    "head_p50": 6.312827770870488,
+    "head_p95": 57.65916047777068,
+    "head_max": 178.8081162110929
+   },
+   "light_road": {
+    "pos_p50": 3.977472666783216,
+    "pos_p95": 9.705253421248997,
+    "pos_max": 16.97092304616428,
+    "head_p50": 5.975381659583126,
+    "head_p95": 105.53626982104811,
+    "head_max": 179.71209937250813
+   },
+   "blue_car": {
+    "pos_p50": 6.330995210175871,
+    "pos_p95": 12.910393613133827,
+    "pos_max": 20.65544082461041,
+    "head_p50": 127.82077239165642,
+    "head_p95": 175.9618638721693,
+    "head_max": 179.94731849512894
+   },
+   "no_kerb": {
+    "pos_p50": 0.40834990375977365,
+    "pos_p95": 2.7220957242734563,
+    "pos_max": 12.522187021271376,
+    "head_p50": 1.2205097683149437,
+    "head_p95": 6.653706561791065,
+    "head_max": 152.97334103307722
+   }
+  },
+  "seconds": 104.99723196029663
+ }
+}
