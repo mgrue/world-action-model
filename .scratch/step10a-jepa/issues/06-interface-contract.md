@@ -20,3 +20,4 @@ Check: the API signatures, the Checkpoint file list and card fields, and a fake-
 
 ## Comments
 - From 01: the Pose readout (MLP gate + ridge report, [01](01-linear-probe-on-vae-v1.md)) is the reusable component: fit on a frozen encoder's grid, save, apply (later also to predicted future grids). Input is the un-pooled C×8×8 grid.
+- From 09: the kept output is the encoder's Linear 192 → 32 head on the full Frame, LayerNorm'd (what the Pose readout scored); there is no target encoder or predictor to keep, and the IDM head is discarded. The name (`jepa-v1` or a new one, e.g. `idm-v1`) is open on the map.

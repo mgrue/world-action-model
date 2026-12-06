@@ -18,3 +18,4 @@ How is `jepa-v1` trained to completion and frozen?
 Check: a complete recipe with an expected training time, and the freeze-and-promote sequence.
 
 ## Comments
+- From 09: the recipe is **IDM only**: `PairSampler` (Frames t, t + 6 of one train episode, uniform over valid starts), `IDMHead` (2 convs + avg/max pool, 74 k params, discarded), target = normalised mean `executed` steer over the gap, loss weight 10 (only a scale with no other term), the AdamW / LR / weight-decay schedules of the prototype. No EMA, predictor or masking needed (the prototype still builds them; drop them). ≈ 335 Frames/s on MPS (an extra full-Frame pass); 30k steps ≈ 3 h 15 min. The 30k confirmation `c30k_idmonly` decides the step count.
