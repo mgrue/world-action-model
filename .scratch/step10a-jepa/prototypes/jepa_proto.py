@@ -3,7 +3,7 @@
     uv run python .scratch/step10a-jepa/prototypes/jepa_proto.py --name base [--steps 30000] [--car partial|off|full]
         [--width 192 --depth 6 --heads 3] [--pred-width 96 --pred-depth 4] [--out-dim 32] [--vicreg 0.0]
         [--batch 128] [--lr 5e-4] [--eval-every 1000] [--readout]
-        [--frozen-target] [--idm 0.1 --idm-gap 6 --idm-target steer|both]   (ticket 09 candidates)
+        [--frozen-target] [--jepa 1.0] [--idm 0.1 --idm-gap 6 --idm-target steer|both]   (ticket 09 candidates)
 
 Throwaway. Starting recipe from research/02 ("Recommended starting recipe"). Writes
 prototypes/out/jepa_<name>/{log.csv, diag.jsonl, result.json, target.pt}.
@@ -343,6 +343,7 @@ def main() -> None:
     ap.add_argument("--fvar-gamma", type=float, default=0.5, help="Frame-variance hinge target std")
     ap.add_argument("--frozen-target", action="store_true",
                     help="ticket 09: target encoder stays at its random init (no EMA); scores the context encoder")
+    ap.add_argument("--jepa", type=float, default=1.0, help="I-JEPA loss weight (0 = IDM-only control)")
     ap.add_argument("--idm", type=float, default=0.0, help="ticket 09: inverse-dynamics loss weight")
     ap.add_argument("--idm-gap", type=int, default=6, help="Ticks between the two Frames of an IDM pair")
     ap.add_argument("--idm-target", choices=["steer", "both"], default="steer")
@@ -439,7 +440,7 @@ def main() -> None:
         err = ((zp - ht) ** 2).mean(-1)  # (B*M, T)
         loss = err.mean()
         is_car = torch.from_numpy(np.take_along_axis(car, tgt_idx.reshape(B, -1), 1).reshape(B * M, T)).to(dev)
-        total = loss
+        total = a.jepa * loss
         fv = torch.zeros((), device=dev)
         if a.fvar > 0:
             # std of each channel across the batch at each grid position, over the Frames whose context holds it
@@ -460,7 +461,7 @@ def main() -> None:
             total = total + a.idm * li
         if a.vicreg > 0 and is_car.any():
             zc = zp[is_car]
-            total = loss + a.vicreg * F.relu(1 - torch.sqrt(zc.var(0) + 1e-4)).mean()
+            total = total + a.vicreg * F.relu(1 - torch.sqrt(zc.var(0) + 1e-4)).mean()
         lr = lr_at(s, a.steps, a.lr)
         wd = cosine(s, a.steps, 0.04, 0.4)
         for gi, g in enumerate(opt.param_groups):
