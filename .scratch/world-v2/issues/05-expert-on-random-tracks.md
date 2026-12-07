@@ -17,3 +17,4 @@ Does the Step 2 expert drive every generated Track reliably, and what has to cha
 Check: crash and wrong-branch rates over ≥ 1000 Tracks × several episodes (target: Step 2's 0 crashes / 0 wrong-branch), with any expert changes listed and re-validated on the v1 Track.
 
 ## Comments
+- From 02 ([research 02](../research/02-random-tracks-and-appearance.md)): with the proposed generator the median tightest corner is ≈ 4.7 m, so the expert plans ≈ 4.7 m/s there; check speeds and lap times across the family, not just crashes.

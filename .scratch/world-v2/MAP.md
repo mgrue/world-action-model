@@ -43,6 +43,7 @@ Done when SPEC.md exists and the existing Step 1–3 code can be extended to it 
 ## Decisions so far
 
 <!-- one line per closed ticket -->
+- [Research: random tracks and appearance](issues/02-research-random-tracks-and-appearance.md) — no generator in the literature has a fork with an Island; proposed a Fork-first tangent polygon with arc fillets (prototype: 1000 valid Tracks in 17 s), wide colour sampling with contrast rules plus lighting and texture, a fresh Track per training episode with ≈ 300 + 300 held out, and a short Frame stack plus wheel speed; [findings](research/02-random-tracks-and-appearance.md)
 
 ## Not yet specified
 
