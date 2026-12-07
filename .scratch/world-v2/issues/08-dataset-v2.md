@@ -19,3 +19,4 @@ What does the v2 dataset contain, and how is it split?
 Check: the dataset definition with numbers, the split rule, the file format and its size, and the recording time measured on a prototype subset.
 
 ## Comments
+- From 02 ([research 02](../research/02-random-tracks-and-appearance.md), Deliverable 3): draw a fresh Track per training episode (≈ 4800 at the v1 budget; Cobbe 2019's unbounded-levels regime), hold out ≈ 300 val and 300 test Tracks; estimated knee 300–1000 Tracks (unverified; measure with nested subsets 30 / 300 / 4800 at a fixed episode count). Report a 2 × 2 table {train, held-out} Tracks × {train, held-out} looks. `render._layout`'s `lru_cache(16)` won't cope with thousands of Tracks; precomputed backgrounds ≈ 0.4 GB for 5k Tracks.
