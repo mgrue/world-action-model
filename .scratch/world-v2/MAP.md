@@ -44,6 +44,7 @@ Done when SPEC.md exists and the existing Step 1–3 code can be extended to it 
 
 <!-- one line per closed ticket -->
 - [Research: random tracks and appearance](issues/02-research-random-tracks-and-appearance.md) — no generator in the literature has a fork with an Island; proposed a Fork-first tangent polygon with arc fillets (prototype: 1000 valid Tracks in 17 s), wide colour sampling with contrast rules plus lighting and texture, a fresh Track per training episode with ≈ 300 + 300 held out, and a short Frame stack plus wheel speed; [findings](research/02-random-tracks-and-appearance.md)
+- [What the model observes](issues/06-what-the-model-observes.md) — the Observation is Frames at t − 6, t − 3, t (past Frames as extra Tokens at RoPE time −6 / −3, 194 Tokens), one noisy wheel-speed reading (2 % jitter, ±3 % per-episode bias) as a sensor Token in place of the State Token, and the Instruction; no last Action or yaw rate (no actuator state, so they're redundant or a copycat shortcut); a straight-line coast Pre-history before Tick 0; State, Track, Direction and labels stay privileged, the Expert stays a privileged teacher
 
 ## Not yet specified
 

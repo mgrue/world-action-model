@@ -179,3 +179,24 @@ _Avoid_: agent, controller (when meaning the closed-loop interface)
 **Scheme**:
 The loop-side settings that turn a Policy into a Driver: actions executed per replan, samples and selection, Euler steps, guidance, noise seeding. The Step 9 default is execute 1, best of 4 by coherence, 4 steps, no guidance, per-replan noise.
 _Avoid_: config (too broad), strategy
+
+## World v2 (planned)
+
+Terms from the world v2 spec (`.scratch/world-v2/`), not yet implemented. Until then the entries above describe the code.
+
+**Observation**:
+Everything a model gets at a Tick in world v2: the Frames at t − 6, t − 3 and t, the Speed reading, and the Instruction. Replaces State features as model input.
+_Avoid_: state (the State is privileged), input (too broad)
+
+**Speed reading**:
+The car's own wheel-speed sensor value v_meas = max(0, v · b · (1 + ε)): per-Tick jitter ε ~ N(0, 0.02), per-episode bias b ~ U(0.97, 1.03). Computed from the State when a Window or closed-loop step is built, never stored.
+_Avoid_: speed (that is the State's v), odometry
+
+**Pre-history**:
+The Frames rendered for Ticks before 0, so every Tick has a full Observation: the car coasting straight back from its first State (same heading and speed, moved back v · DT · k along the heading). Used for dataset Windows and closed-loop resets alike.
+_Avoid_: padding, warm-up
+
+**Privileged**:
+Known to the simulator but never a model input: State, Track parameters, track-relative labels, Station, Branch, Planned branch, Direction, look parameters. Used for labels, readouts and evaluation, and by the Expert and Saboteurs, which stay privileged Drivers.
+_Avoid_: ground truth (when meaning the input boundary)
+
