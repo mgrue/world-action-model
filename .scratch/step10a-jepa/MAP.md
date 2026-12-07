@@ -1,10 +1,24 @@
 # Step 10a JEPA encoder spec
 
 Labels: wayfinder:map
-Status: open
+Status: parked
 Tracker: local markdown — tickets are files in `issues/`, each with `Parent: ../MAP.md`.
 Ticket header fields: `Labels:` (wayfinder type), `Status:` (open/closed), `Assignee:` (empty = unclaimed — the claim), `Blocked by:` (ticket files; unblocked when all are closed).
 Frontier = open, unblocked, unassigned tickets in `issues/`.
+
+## Parked (2026-12-07)
+
+Decided with the user: Step 10a stops here, without SPEC.md. **The fixed-Track world can't answer its question.** On one Track, position + episode colour predict every background patch, so every JEPA objective tried (EMA I-JEPA and its variants, frozen random target, SIGReg) learns the background and drops the car, the one unpredictable thing ([03](issues/03-architecture-and-objective.md), [09](issues/09-jepa-objective-that-keeps-the-car.md)). What keeps the car is inverse dynamics, which isn't a JEPA. A better encoder wouldn't move the Step 9 gates either: `wam-v1` gets the true pose as input and fails by drifting, not by misreading the picture.
+
+The question moves to [world v2](../world-v2/MAP.md) (random Tracks, varied looks, no privileged State), where a JEPA has more to infer. There the likely form is an action-conditioned temporal predictor, with IDM as an anchor.
+
+Carried forward:
+- **The failure mechanism**, and that global collapse diagnostics (std, rank, SIGReg) miss it. SIGReg ran at rank 30.9 / 32 with the car fully dropped. The Pose readout catches it; car contrast misjudges IDM encoders.
+- **The Pose readout** (MLP gates, ridge reported) and its `vae-v1` reference: 0.24 m / 1.7° p95, max 2.7 m / 15°.
+- **An IDM-only encoder** as a v1 baseline, with prototype checkpoints in `prototypes/out/jepa_s8k_idmonly/` and `jepa_c30k_idmonly/` (`target.pt`, untracked). At 30k it is level with `vae-v1` on clean Frames (0.22 m / 2.3°, max 2.85 m / 14°) but less robust to the colour Probes than at 8k.
+- **`PairSampler`, `IDMHead` and `sigreg`** in [`jepa_proto.py`](prototypes/jepa_proto.py).
+
+Tickets 04–08 stay open, unclaimed and unworked. Unpark only if a fixed-Track encoder is needed again, e.g. as the v1 reference for world v2.
 
 ## Destination
 
