@@ -105,6 +105,10 @@ loss   = mse(model(x_t, t, conditioning), noise - clean)
   the frame encoder changes. Details in 10a.
 
 #### 10a. JEPA encoder and comparison
+- **Parked (2026-12-07):** on the one fixed Track, every JEPA objective tried learns the
+  predictable background and drops the car; only inverse dynamics (not a JEPA) keeps it. The
+  question moves to world v2 (random Tracks, varied looks, no privileged State). Findings in
+  `.scratch/step10a-jepa/MAP.md`. The plan below is kept as written.
 - **Encoder `jepa-v1`** (I-JEPA style, built like Step 4: its own spec, Checkpoint and explainer):
   - context encoder: small ViT over 8 x 8-pixel patches (64 tokens), 2D RoPE, width ~192,
     ~6 blocks; outputs an 8 x 8 grid of ~32 features per frame (the part we keep);
