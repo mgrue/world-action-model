@@ -1,0 +1,40 @@
+[vae-v1] train (65536, 1024) (31 s)
+eval 4096 × 5 (41 s)
+mlp   pos 0.23 m head 1.7° | lat 0.007/0.032/0.78 m (derived p95 0.180, zero 0.210) rel 0.4/3.6/34° (derived p95 2.3, zero 3.5) sta p95 0.16 m br 0.9973
+ridge pos 1.45 m head 21.9° | lat 0.043/0.201/0.95 m (derived p95 1.233, zero 0.210) rel 0.7/3.7/52° (derived p95 25.2, zero 3.5) sta p95 0.83 m br 0.9929
+done in 114 s
+[vae-v1-displaced] train (65536, 1024) (34 s)
+eval 4096 × 5 (44 s)
+mlp   pos 0.40 m head 3.3° | lat 0.030/0.112/1.94 m (derived p95 0.318, zero 1.893) rel 1.1/3.9/49° (derived p95 4.4, zero 29.3) sta p95 0.26 m br 0.9978
+ridge pos 2.07 m head 54.8° | lat 0.520/1.574/3.84 m (derived p95 1.866, zero 1.893) rel 8.9/26.5/73° (derived p95 56.7, zero 29.3) sta p95 1.13 m br 0.9954
+done in 120 s
+[c30k_idmonly] train (65536, 2048) (51 s)
+eval 4096 × 5 (66 s)
+mlp   pos 0.22 m head 2.3° | lat 0.013/0.052/0.95 m (derived p95 0.158, zero 0.210) rel 0.4/3.3/33° (derived p95 3.0, zero 3.5) sta p95 0.15 m br 0.9971
+ridge pos 1.22 m head 7.1° | lat 0.034/0.126/1.18 m (derived p95 0.948, zero 0.210) rel 0.7/3.3/51° (derived p95 11.6, zero 3.5) sta p95 0.86 m br 0.9932
+done in 184 s
+[c30k_idmonly-displaced] train (65536, 2048) (54 s)
+eval 4096 × 5 (69 s)
+mlp   pos 0.85 m head 7.1° | lat 0.058/0.230/3.07 m (derived p95 0.615, zero 1.893) rel 2.6/9.2/75° (derived p95 9.3, zero 29.3) sta p95 0.40 m br 0.9983
+ridge pos 4.58 m head 32.3° | lat 0.348/1.176/3.57 m (derived p95 3.490, zero 1.893) rel 8.9/26.7/81° (derived p95 53.8, zero 29.3) sta p95 3.22 m br 0.9956
+done in 177 s
+[s8k_idmonly] train (65536, 2048) (53 s)
+eval 4096 × 5 (77 s)
+mlp   pos 0.19 m head 2.9° | lat 0.018/0.079/0.94 m (derived p95 0.139, zero 0.210) rel 0.4/3.4/38° (derived p95 3.2, zero 3.5) sta p95 0.14 m br 0.9961
+ridge pos 0.66 m head 5.8° | lat 0.036/0.137/1.12 m (derived p95 0.504, zero 0.210) rel 0.7/3.6/54° (derived p95 7.7, zero 3.5) sta p95 0.49 m br 0.9949
+done in 195 s
+[s8k_idmonly-displaced] train (65536, 2048) (80 s)
+eval 4096 × 5 (104 s)
+mlp   pos 0.66 m head 8.8° | lat 0.063/0.254/4.73 m (derived p95 0.492, zero 1.893) rel 3.4/12.3/85° (derived p95 10.4, zero 29.3) sta p95 0.34 m br 0.9971
+ridge pos 2.39 m head 32.2° | lat 0.334/1.157/5.53 m (derived p95 2.051, zero 1.893) rel 9.1/27.8/83° (derived p95 39.5, zero 29.3) sta p95 1.72 m br 0.9939
+done in 228 s
+[s8k_frozen] train (65536, 2048) (77 s)
+eval 4096 × 5 (101 s)
+mlp   pos 0.55 m head 6.1° | lat 0.032/0.225/1.04 m (derived p95 0.417, zero 0.210) rel 0.3/3.6/63° (derived p95 7.4, zero 3.5) sta p95 0.26 m br 0.9868
+ridge pos 1.24 m head 32.6° | lat 0.042/0.210/2.85 m (derived p95 0.977, zero 0.210) rel 0.6/3.6/57° (derived p95 34.1, zero 3.5) sta p95 0.72 m br 0.9915
+done in 228 s
+[s8k_frozen-displaced] train (65536, 2048) (54 s)
+eval 4096 × 5 (69 s)
+mlp   pos 1.15 m head 33.6° | lat 0.524/1.756/3.69 m (derived p95 1.013, zero 1.893) rel 15.5/29.5/179° (derived p95 35.3, zero 29.3) sta p95 0.43 m br 0.9907
+ridge pos 2.17 m head 81.0° | lat 0.631/1.882/9.71 m (derived p95 2.153, zero 1.893) rel 13.1/32.1/104° (derived p95 75.0, zero 29.3) sta p95 1.14 m br 0.9919
+done in 180 s
