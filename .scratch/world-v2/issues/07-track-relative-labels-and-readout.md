@@ -19,3 +19,4 @@ Check: the label list with definitions and units, the readout gate with numbers 
 
 ## Comments
 - From [01](01-track-relative-readout-on-v1-encoders.md) (decided): gate on travel-relative lateral offset and relative heading, read directly, p95 + p99 (not max), on off-line Frames; branch and absolute pose reported only; Station not a readout label. Reference `vae-v1` (displaced, clean): 0.11 m / 3.9° p95; IDM-only 0.23 m / 9.2°; frozen target at predict-0. [RESULTS](../prototypes/01-readout/RESULTS.md).
+- From [03](03-random-track-family.md) (decided): Station, laps, passages and Direction carry over unchanged to every generated Track (Fork at Station 0, symmetric Branches); road width is fixed, so lateral offset needs no per-Track normalisation; Route length varies 90–106 m (p5–p95), so a Station-based label would need normalising.

@@ -5,8 +5,22 @@ A learning project: a tiny simulated car world and a toy FLUX-3-Action-style mod
 ## Simulated world
 
 **Track**:
-The fixed drivable world: two Routes and the road surface around them. There is exactly one Track.
+One drivable world: two Routes and the road surface around them, inside the 40 m × 40 m frame. Each episode plays on one Track. World v2 draws them from the Track family; the stadium used through Step 10a is the **v1 Track**.
 _Avoid_: map, circuit, level
+
+**Track family**:
+The Tracks the world v2 generator can draw: one symmetric Fork, then a loop of 4–8 corners rounded with arcs (R ≥ 4.5 m), fixed road width, passing the Track checks.
+_Avoid_: track distribution, levels
+
+**Track spec**:
+The stored geometry that fully defines a Track: the Fork pose, the Fork's chord and bulge, and the list of lines and arcs from the Merge back to the Fork. Datasets and replays store it; readers never regenerate.
+_Avoid_: track params (v1's `TrackParams` is one way to build a spec)
+
+**Track seed**:
+The integer the generator turns into a Track spec, together with the generator version. Provenance only.
+
+**Held-out Track**:
+A Track whose seed comes from a seed block never used in training.
 
 **Route**:
 One closed centerline through the Track, made of straight segments and circular arcs. There are two: the **outer route** and the **inner route**, identical except between the Fork and the Merge.
