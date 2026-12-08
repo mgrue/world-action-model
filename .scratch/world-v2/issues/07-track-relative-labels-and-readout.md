@@ -18,3 +18,4 @@ Which track-relative labels does world v2 store, and which of them gate an encod
 Check: the label list with definitions and units, the readout gate with numbers (informed by ticket 01), and the report table layout.
 
 ## Comments
+- From [01](01-track-relative-readout-on-v1-encoders.md) (decided): gate on travel-relative lateral offset and relative heading, read directly, p95 + p99 (not max), on off-line Frames; branch and absolute pose reported only; Station not a readout label. Reference `vae-v1` (displaced, clean): 0.11 m / 3.9° p95; IDM-only 0.23 m / 9.2°; frozen target at predict-0. [RESULTS](../prototypes/01-readout/RESULTS.md).
