@@ -13,3 +13,4 @@ Compile every resolved ticket into `.scratch/world-v2/SPEC.md`, structured like 
 Check: an agent can implement world v2 from SPEC.md alone; every ticket is linked; no open questions remain.
 
 ## Comments
+- From [09](09-interface-contract.md) (decided): it holds the model-facing API: Observation / Observer, the Driver privilege flag, the Encoder protocol, the `wam.data` samplers, the `wam.readout` harness, the closed-loop sets, the Pace-ratio gate and counterfactual Fork references. It also holds the changed-module table and a **hand-off certificate** (checks 1–7) that belongs in SPEC.md as the acceptance section. PLAN.md gets its new world v2 section once SPEC.md exists (map Notes).
