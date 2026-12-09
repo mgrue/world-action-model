@@ -3,6 +3,8 @@
 Eval data is computed, not stored: `subsets(ds, horizon)` and `fork_references(ds)` are deterministic
 functions of the dataset and fixed seeds, and their hash goes into `metrics.json` and the card.
 All sampling uses the Policy it is given (EMA weights), 10 Euler steps, no CFG and fixed seeds.
+A Policy gets each Window's Observation (Frames at t − 6, t − 3, t, Speed reading, Instruction); a
+`LegacyPolicy` (`wam-v1`) also gets the true State's features, as it was trained (world v2 SPEC §10.4).
 matplotlib is imported lazily by `contact_sheet`.
 """
 
@@ -19,6 +21,7 @@ import numpy as np
 
 from toycar import State
 from toycar.dataset import Windows
+from toycar.observe import OBS_OFFSETS, Observation
 
 from . import carcheck as cc
 
@@ -210,27 +213,34 @@ def eval_hash(sub: Subsets, ref: np.ndarray) -> str:
 # -- Window inputs and sampling --------------------------------------------------------------
 @dataclass
 class Inputs:
-    frames: np.ndarray  # (n, 64, 64, 3) uint8 observed Frames
-    state: np.ndarray  # (n, 5) State features
+    frames: np.ndarray  # (n, 3, 64, 64, 3) uint8 observed Frames at t − 6, t − 3, t
+    speed: np.ndarray  # (n,) float32 Speed reading at t
     instr: np.ndarray  # (n,) Instruction ids
+    state: np.ndarray  # (n, 5) State features: privileged, only a LegacyPolicy reads them
     labels: np.ndarray  # (n, H, 2) clean actions
     e: np.ndarray
     t: np.ndarray
 
+    def observation(self, sl: slice = slice(None)) -> Observation:
+        return Observation(self.frames[sl], self.speed[sl], self.instr[sl])
+
 
 def inputs(w: Windows) -> Inputs:
-    """Observed Frame, State, Instruction and labels of every Window, without rendering future Frames."""
+    """Observation, State features and labels of every Window, without rendering future Frames."""
     es, H = w.episodes, w.horizon
     a = es.arrays
     e, t = w.index[:, 0].astype(np.int64), w.index[:, 1].astype(np.int64)
     n = len(e)
-    frames = np.empty((n, 64, 64, 3), np.uint8)
+    frames = np.empty((n, len(OBS_OFFSETS), 64, 64, 3), np.uint8)
+    speed = np.empty(n, np.float32)
     state = np.empty((n, 5), np.float32)
     for j in range(n):
-        frames[j] = es.frames(int(e[j]), [int(t[j])], w.look)[0]
-        state[j] = State(*map(float, a["states"][e[j], t[j]])).features()
+        ej, tj = int(e[j]), int(t[j])
+        frames[j] = es.frames(ej, [tj + o for o in OBS_OFFSETS], w.look)
+        speed[j] = es.speed_reading(ej, [tj])[0]
+        state[j] = State(*map(float, a["states"][ej, tj])).features()
     labels = a["clean"][e[:, None], t[:, None] + np.arange(H)].astype(np.float64)
-    return Inputs(frames, state, a["instruction"][e].astype(np.int64), labels, e, t)
+    return Inputs(frames, speed, a["instruction"][e].astype(np.int64), state, labels, e, t)
 
 
 def sample_chunks(policy, x: Inputs, n_samples: int, seed: int, *, n_steps: int = 10, cfg_action: float = 1.0,
@@ -244,11 +254,12 @@ def sample_chunks(policy, x: Inputs, n_samples: int, seed: int, *, n_steps: int 
     acts, frames = [], []
     for i in range(0, n, per):
         sl = slice(i, i + per)
-        res = policy.act(x.frames[sl], x.state[sl], [int(v) for v in x.instr[sl]], n_samples=n_samples,
-                         n_steps=n_steps, cfg_action=cfg_action, cfg_video=cfg_video, seed=g, return_latents=decode)
+        priv = {"state_features": x.state[sl]} if getattr(policy, "legacy", False) else {}
+        res = policy.act(x.observation(sl), **priv, n_samples=n_samples, n_steps=n_steps, cfg_action=cfg_action,
+                         cfg_video=cfg_video, seed=g, return_latents=decode)
         acts.append(res.actions)
         if decode and res.latents is not None:
-            frames.append(policy.compressor.decode(res.latents).cpu().numpy())
+            frames.append(policy.encoder.decode(res.latents).cpu().numpy())
     H = policy.horizon
     a = np.concatenate(acts) if acts else np.zeros((0, n_samples, H, 2), np.float32)
     f = np.concatenate(frames) if frames else None
@@ -271,7 +282,7 @@ def _pct(v: list[float], q: float) -> float:
 def imagined_future(policy, w: Windows, seed: int) -> dict:
     """Decoded predicted Latents scored with `carcheck.score_frame` against the true future Frames, per k,
     next to the vae-v1 reconstruction floor and the true Frame itself."""
-    if not policy.config.video_stream or len(w) == 0:
+    if not policy.config.video_stream or not policy.encoder.can_decode or len(w) == 0:
         return {}
     es = w.episodes
     a = es.arrays
@@ -281,7 +292,8 @@ def imagined_future(policy, w: Windows, seed: int) -> dict:
     true = np.empty((len(x.e), len(ks), 64, 64, 3), np.uint8)
     for j, (e, t) in enumerate(zip(x.e, x.t)):
         true[j] = es.frames(int(e), [int(t) + k for k in ks], w.look)
-    rec = policy.compressor.reconstruct(true.reshape(-1, 64, 64, 3)).reshape(true.shape)
+    enc = policy.encoder
+    rec = enc.decode(enc.encode(true.reshape(-1, 64, 64, 3))).cpu().numpy().reshape(true.shape)
     bgs: dict = {}
     out: dict = {"n": int(len(x.e)), "per_k": {}}
     for i, k in enumerate(ks):
@@ -463,7 +475,7 @@ def sheet_data(policy, ds, sub: Subsets, ref: np.ndarray, sz: Mapping | None = N
     gw = sub.general.subset(np.linspace(0, len(sub.general) - 1, min(n, len(sub.general))).astype(np.int64)) \
         if len(sub.general) else sub.general
     x = inputs(gw)
-    a, imag = sample_chunks(policy, x, S, SEEDS["sheet"], decode=policy.config.video_stream)
+    a, imag = sample_chunks(policy, x, S, SEEDS["sheet"], decode=policy.config.video_stream and policy.encoder.can_decode)
     es = gw.episodes
     ks = [k for k in SHEET_K if k <= policy.horizon]
     true = np.stack([es.frames(int(e), [int(t) + k for k in ks], gw.look)
@@ -478,7 +490,7 @@ def sheet_data(policy, ds, sub: Subsets, ref: np.ndarray, sz: Mapping | None = N
     fw = sub.fork.subset(pick)
     _, steer = _fork_eval(policy, fw, ref, S, SEEDS["sheet"]) if len(fw) else ({}, np.zeros((0, S, policy.horizon)))
     finfo = fork_info(fw)
-    return {"obs": x.frames, "true": true, "imagined": im, "ks": ks, "labels": x.labels, "samples": a,
+    return {"obs": x.frames[:, -1], "true": true, "imagined": im, "ks": ks, "labels": x.labels, "samples": a,
             "fork_steer": steer, "fork_entry": finfo.entry, "fork_ref": ref}
 
 

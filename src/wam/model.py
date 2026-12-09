@@ -1,8 +1,12 @@
-"""The world action model network (Steps 5–6 SPEC §3–§5.5, `.scratch/step5-8-model/SPEC.md`).
+"""The world action model network (Steps 5–6 SPEC §3–§5.5, `.scratch/step5-8-model/SPEC.md`; world v2 SPEC §10.1).
 
 `ModelConfig` holds the architecture, every training switch and the action-normalisation constants.
-`WAM` is a small FLUX-style transformer over one fixed token sequence per Window:
-observed Frame (16) · State (1) · Instruction (1) · future Frames (K × 16) · actions (H).
+`WAM` is a small FLUX-style transformer over one fixed token sequence per Window, built on the Observation:
+observed Frames at t − 6, t − 3, t (3 × 16) · sensor (1) · Instruction (1) · future Frames (K × 16) · actions (H),
+194 Tokens at the defaults. The observed Frames sit at RoPE times −6, −3, 0; the sensor Token carries the Speed
+reading / 10. `latent_channels` is the Encoder's C, so a Token is a 2 × 2 cell of C channels.
+
+The v1 network (one observed Frame and a State Token, 162 Tokens) lives on only in `wam.legacy`.
 """
 
 from __future__ import annotations
@@ -18,6 +22,8 @@ import torch.nn.functional as F
 from einops import rearrange
 from torch import Tensor
 
+from toycar.observe import OBS_OFFSETS
+
 HEAD = 64  # head size, fixed by the RoPE split
 ROPE_AXES = (32, 16, 16)  # t, h, w per head
 ROPE_THETA = 10_000.0
@@ -25,12 +31,14 @@ T_EMBED = 256  # sinusoid width
 PATCH = 2
 GRID = 8 // PATCH  # 4 × 4 tokens per Latent
 FRAME_TOKENS = GRID * GRID  # 16
-PATCH_DIM = 16 * PATCH * PATCH  # 64
-STATE_DIM = 5
+OBS_TIMES = OBS_OFFSETS  # RoPE times of the observed Frames, oldest first: −6, −3, 0
+N_OBS = len(OBS_TIMES)
+SPEED_SCALE = 10.0  # the sensor Token reads speed / 10
 ACTION_DIM = 2
 NULL = 3  # the Null Instruction's id (outer 0, inner 1, any 2 come from Step 3)
 N_INSTR = 4
-STREAMS = ("obs", "state", "instr", "fut", "act")
+STREAMS = ("obs", "sensor", "instr", "fut", "act")
+OBSERVATION = "v2"  # the layout marker in card.json, config.json and checkpoint.pt (world v2 SPEC §10.4)
 OBJECTIVES = ("flow", "regression")
 HORIZONS = (4, 8, 16)
 STRIDES = (1, 2)
@@ -42,6 +50,7 @@ class ModelConfig:
     d: int = 256
     depth: int = 8
     mlp_ratio: float = 3.0
+    latent_channels: int = 16
     objective: str = "flow"
     video_stream: bool = True
     video_loss_weight: float = 1.0
@@ -68,7 +77,7 @@ class ModelConfig:
                     raise ValueError(f"{name} must be a finite number, got {v!r}")
             object.__setattr__(self, name, typ(v))
 
-        for f in ("d", "depth", "horizon", "future_stride"):
+        for f in ("d", "depth", "latent_channels", "horizon", "future_stride"):
             fix(f, int)
         for f in ("mlp_ratio", "video_loss_weight", "action_loss_weight", "t_shift", "p_uncond"):
             fix(f, float)
@@ -83,6 +92,8 @@ class ModelConfig:
             raise ValueError(f"d must be a positive multiple of {HEAD} (the head size), got {self.d}")
         if self.depth < 1:
             raise ValueError(f"depth must be ≥ 1, got {self.depth}")
+        if self.latent_channels < 1:
+            raise ValueError(f"latent_channels must be ≥ 1, got {self.latent_channels}")
         if self.mlp_ratio <= 0:
             raise ValueError(f"mlp_ratio must be > 0, got {self.mlp_ratio}")
         if self.objective not in OBJECTIVES:
@@ -107,6 +118,15 @@ class ModelConfig:
 
     # derived layout
     @property
+    def patch_dim(self) -> int:
+        """Width of one Frame Token: a 2 × 2 cell of `latent_channels` channels."""
+        return self.latent_channels * PATCH * PATCH
+
+    @property
+    def latent_shape(self) -> tuple[int, int, int]:
+        return (self.latent_channels, 2 * GRID, 2 * GRID)
+
+    @property
     def future_k(self) -> np.ndarray:
         """Ticks k of the future Frames, e.g. [2, 4, …, 16]; empty without video."""
         if not self.video_stream:
@@ -124,7 +144,7 @@ class ModelConfig:
 
     @property
     def stream_lengths(self) -> dict[str, int]:
-        lens = {"obs": FRAME_TOKENS, "state": 1, "instr": 1}
+        lens = {"obs": N_OBS * FRAME_TOKENS, "sensor": 1, "instr": 1}
         if self.video_stream:
             lens["fut"] = FRAME_TOKENS * self.n_future
         lens["act"] = self.horizon
@@ -156,26 +176,34 @@ def _grid_ids() -> Tensor:
     return torch.cartesian_prod(torch.arange(GRID), torch.arange(GRID))  # 16 × (h, w), row-major
 
 
-def position_ids(cfg: ModelConfig) -> Tensor:
-    """(N, 3) long (t, h, w) per token, in the order obs, State, Instruction, future Frames, actions."""
-    grid = _grid_ids()
-    zeros = lambda n: torch.zeros(n, 1, dtype=torch.long)  # noqa: E731
-    rows = [torch.cat([zeros(FRAME_TOKENS), grid], 1), torch.zeros(2, 3, dtype=torch.long)]
-    for k in cfg.future_k:
-        rows.append(torch.cat([torch.full((FRAME_TOKENS, 1), int(k)), grid], 1))
+def frame_ids(time: int) -> Tensor:
+    """(16, 3) long (t, h, w) of one Frame's Tokens at RoPE time `time`."""
+    return torch.cat([torch.full((FRAME_TOKENS, 1), int(time)), _grid_ids()], 1)
+
+
+def tail_ids(cfg: ModelConfig) -> Tensor:
+    """Future Frames at k and actions at 1 … H: the noised part, shared by the v2 and legacy layouts."""
+    rows = [frame_ids(int(k)) for k in cfg.future_k]
     H = cfg.horizon
     rows.append(torch.stack([torch.arange(1, H + 1), torch.zeros(H, dtype=torch.long),
                              torch.zeros(H, dtype=torch.long)], 1))
     return torch.cat(rows)
 
 
+def position_ids(cfg: ModelConfig) -> Tensor:
+    """(N, 3) long (t, h, w) per token, in the order observed Frames (t − 6, t − 3, t), sensor, Instruction,
+    future Frames, actions. The sensor and the Instruction sit at (0, 0, 0)."""
+    obs = [frame_ids(tau) for tau in OBS_TIMES]
+    return torch.cat([*obs, torch.zeros(2, 3, dtype=torch.long), tail_ids(cfg)])
+
+
 def patchify(z: Tensor) -> Tensor:
-    """(…, 16, 8, 8) Latents → (…, 16 tokens, 64); token i = cell (i // 4, i % 4), channels (c ph pw)."""
+    """(…, C, 8, 8) Latents → (…, 16 tokens, 4·C); token i = cell (i // 4, i % 4), channels (c ph pw)."""
     return rearrange(z, "... c (h ph) (w pw) -> ... (h w) (c ph pw)", ph=PATCH, pw=PATCH)
 
 
 def unpatchify(tok: Tensor) -> Tensor:
-    """Inverse of `patchify`: (…, 16, 64) → (…, 16, 8, 8)."""
+    """Inverse of `patchify`: (…, 16, 4·C) → (…, C, 8, 8)."""
     return rearrange(tok, "... (h w) (c ph pw) -> ... c (h ph) (w pw)", h=GRID, w=GRID, ph=PATCH, pw=PATCH)
 
 
@@ -245,23 +273,49 @@ class LastLayer(nn.Module):
 
 
 class WAM(nn.Module):
-    """The world action model. `forward` returns (future-Frame velocity (B, K, 16, 8, 8) | None, action head (B, H, 2))."""
+    """The world action model on the Observation. `forward` returns
+    (future-Frame velocity (B, K, C, 8, 8) | None, action head (B, H, 2))."""
 
     def __init__(self, cfg: ModelConfig) -> None:
         super().__init__()
         self.cfg = cfg
         d = cfg.d
-        self.frame_in = nn.Linear(PATCH_DIM, d)  # shared by observed and future Frames
-        self.state_in = nn.Linear(STATE_DIM, d)
+        self.frame_in = nn.Linear(cfg.patch_dim, d)  # shared by observed and future Frames
+        self._cond_in(d)
         self.instr = nn.Embedding(N_INSTR, d)  # outer, inner, any, null
         self.act_in = nn.Linear(ACTION_DIM, d)
         self.t_in = nn.Sequential(nn.Linear(T_EMBED, d, bias=False), nn.SiLU(), nn.Linear(d, d, bias=False))
-        self.mods = nn.ModuleDict({s: nn.Linear(d, 3 * d, bias=False) for s in STREAMS if s in cfg.stream_lengths})
+        self.mods = nn.ModuleDict({s: nn.Linear(d, 3 * d, bias=False) for s in self.stream_lengths})
         self.blocks = nn.ModuleList(Block(d, cfg.mlp_ratio) for _ in range(cfg.depth))
-        self.fut_out = LastLayer(d, PATCH_DIM) if cfg.video_stream else None
+        self.fut_out = LastLayer(d, cfg.patch_dim) if cfg.video_stream else None
         self.act_out = LastLayer(d, ACTION_DIM)
-        self.register_buffer("pe", rope_freqs(position_ids(cfg)), persistent=False)
+        self.register_buffer("pe", rope_freqs(self.position_ids()), persistent=False)
         self._init()
+
+    # the layout: overridden by `wam.legacy.LegacyWAM`
+    def _cond_in(self, d: int) -> None:
+        self.sensor_in = nn.Linear(1, d)
+
+    @property
+    def stream_lengths(self) -> dict[str, int]:
+        return self.cfg.stream_lengths
+
+    @property
+    def n_tokens(self) -> int:
+        return sum(self.stream_lengths.values())
+
+    def position_ids(self) -> Tensor:
+        return position_ids(self.cfg)
+
+    def clean_tokens(self, obs: Tensor, cond: Tensor) -> list[Tensor]:
+        """Observed-Frame Tokens (B, 48, d) and the sensor Token (B, 1, d) from obs_z (B, 3, C, 8, 8), speed (B,)."""
+        want = (N_OBS, *self.cfg.latent_shape)
+        if tuple(obs.shape[1:]) != want:
+            raise ValueError(f"obs_z must be (B, {', '.join(map(str, want))}), got {tuple(obs.shape)}")
+        if tuple(cond.shape) != (obs.shape[0],):
+            raise ValueError(f"speed must be (B,) = ({obs.shape[0]},), got {tuple(cond.shape)}")
+        sensor = self.sensor_in((cond.to(obs.dtype) / SPEED_SCALE)[:, None])
+        return [self.frame_in(patchify(obs).flatten(1, 2)), sensor[:, None]]
 
     def _init(self) -> None:
         for m in self.modules():
@@ -282,23 +336,24 @@ class WAM(nn.Module):
 
     @property
     def streams(self) -> list[str]:
-        return list(self.cfg.stream_lengths)
+        return list(self.stream_lengths)
 
-    def embed(self, obs: Tensor, state: Tensor, instr: Tensor, x_fut: Tensor | None, x_act: Tensor,
+    def embed(self, obs: Tensor, cond: Tensor, instr: Tensor, x_fut: Tensor | None, x_act: Tensor,
               t: Tensor) -> tuple[Tensor, Tensor, tuple[Tensor, Tensor, Tensor]]:
         """Tokens x (B, N, d), per-token vec (B, N, d) and per-token (shift, scale, gate)."""
         cfg = self.cfg
         B = obs.shape[0]
-        lens = cfg.stream_lengths
-        toks = [self.frame_in(patchify(obs)), self.state_in(state)[:, None], self.instr(instr)[:, None]]
+        lens = self.stream_lengths
+        toks = [*self.clean_tokens(obs, cond), self.instr(instr)[:, None]]
         if cfg.video_stream:
-            if x_fut is None or tuple(x_fut.shape[1:]) != (cfg.n_future, 16, 8, 8):
-                raise ValueError(f"x_fut must be (B, {cfg.n_future}, 16, 8, 8)")
+            want = (cfg.n_future, *cfg.latent_shape)
+            if x_fut is None or tuple(x_fut.shape[1:]) != want:
+                raise ValueError(f"x_fut must be (B, {', '.join(map(str, want))})")
             toks.append(self.frame_in(patchify(x_fut).flatten(1, 2)))
         toks.append(self.act_in(x_act))
         x = torch.cat(toks, 1)
         t = t.to(x.dtype)
-        clean = lens["obs"] + lens["state"] + lens["instr"]
+        clean = sum(list(lens.values())[:3])  # observed Frames, sensor (or State), Instruction
         noised = x.shape[1] - clean
         t_tok = torch.cat([torch.zeros(B, clean, device=x.device, dtype=x.dtype), t[:, None].expand(B, noised)], 1)
         vec = self.t_in(timestep_embedding(t_tok))
@@ -312,7 +367,7 @@ class WAM(nn.Module):
         return x
 
     def heads(self, x: Tensor, vec: Tensor) -> tuple[Tensor | None, Tensor]:
-        lens = self.cfg.stream_lengths
+        lens = self.stream_lengths
         xs = dict(zip(lens, x.split(list(lens.values()), 1)))
         vs = dict(zip(lens, vec.split(list(lens.values()), 1)))
         v_act = self.act_out(xs["act"], vs["act"])
@@ -322,10 +377,10 @@ class WAM(nn.Module):
             v_fut = unpatchify(rearrange(out, "b (k n) p -> b k n p", n=FRAME_TOKENS))
         return v_fut, v_act
 
-    def forward(self, obs: Tensor, state: Tensor, instr: Tensor, x_fut: Tensor | None, x_act: Tensor,
+    def forward(self, obs: Tensor, cond: Tensor, instr: Tensor, x_fut: Tensor | None, x_act: Tensor,
                 t: Tensor) -> tuple[Tensor | None, Tensor]:
-        """obs (B,16,8,8) · state (B,5) · instr (B,) long · x_fut (B,K,16,8,8) | None · x_act (B,H,2) · t (B,)."""
-        x, vec, mod = self.embed(obs, state, instr, x_fut, x_act, t)
+        """obs_z (B,3,C,8,8) · speed (B,) · instr (B,) long · x_fut (B,K,C,8,8) | None · x_act (B,H,2) · t (B,)."""
+        x, vec, mod = self.embed(obs, cond, instr, x_fut, x_act, t)
         return self.heads(self.trunk(x, mod), vec)
 
 

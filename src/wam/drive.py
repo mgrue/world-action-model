@@ -20,6 +20,7 @@ import numpy as np
 from toycar.dataset import PROBES, sample_render_params
 from toycar.env import CarEnv
 from toycar.expert import EpisodeScore, Expert, ExpertParams, Instruction, score_episode, start_spec
+from toycar.observe import OBS_OFFSETS, Observation
 from toycar.render import RenderParams
 from toycar.state import Direction, Info, StartSpec, State
 from toycar.track import WIDE_FORK, Track
@@ -232,12 +233,18 @@ def select_chunk(cands: np.ndarray, prev: np.ndarray | None, execute_k: int, sel
 
 
 class PolicyDriver:
-    """A Policy executing `execute_k` actions of a selected Chunk per replan; never averages Chunks."""
+    """A Policy executing `execute_k` actions of a selected Chunk per replan; never averages Chunks.
+
+    Until the closed loop keeps an `Observer` per episode (world v2 slice 10), it drives `LegacyPolicy`s only:
+    the current Frame stands in for all three observed Frames, which a LegacyPolicy ignores but the last."""
 
     needs_frames = True
 
     def __init__(self, policy, scheme: Scheme = DEFAULT_SCHEME, *, batch: int = 24, name: str | None = None,
                  keep_candidates: bool = False, imagine: bool = False) -> None:
+        if not getattr(policy, "legacy", False):
+            raise NotImplementedError("closed loop for a Policy on the Observation needs per-episode Observers "
+                                      "(world v2 slice 10); only LegacyPolicy drives here for now")
         self.policy = policy
         self.horizon = int(policy.horizon)
         if scheme.execute_k > self.horizon:
@@ -275,12 +282,17 @@ class PolicyDriver:
         return (None if xs_z[0] is None else torch.cat(xs_z)), torch.cat(xs_a)
 
     def _sample(self, frames: np.ndarray, feats: np.ndarray, instr: list[str], seeds: list[int], tick: int):
+        from .policy import instruction_ids
+
         sc = self.scheme
-        kw = dict(n_samples=sc.n_samples, n_steps=sc.n_steps, cfg_action=sc.cfg_action, cfg_video=sc.cfg_video,
-                  return_latents=self.imagine)
+        B = len(frames)
+        obs = Observation(np.broadcast_to(frames[:, None], (B, len(OBS_OFFSETS), *frames.shape[1:])),
+                          np.zeros(B, np.float32), instruction_ids(instr, B))
+        kw = dict(state_features=feats, n_samples=sc.n_samples, n_steps=sc.n_steps, cfg_action=sc.cfg_action,
+                  cfg_video=sc.cfg_video, return_latents=self.imagine)
         if self.regression:
-            return self.policy.act(frames, feats, instr, seed=0, **kw)
-        return self.policy.act(frames, feats, instr, noise=self._noise(seeds, tick), **kw)
+            return self.policy.act(obs, seed=0, **kw)
+        return self.policy.act(obs, noise=self._noise(seeds, tick), **kw)
 
     def act(self, rows, frames, states, infos) -> np.ndarray:
         sc, H, n = self.scheme, self.horizon, len(rows)

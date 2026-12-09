@@ -853,7 +853,7 @@ def cmd_show(a) -> int:  # pragma: no cover - interactive
                 ended = res.terminated or res.truncated
                 lat = getattr(driver, "last_latents", {}).get(0)
                 if lat is not None:
-                    imagined = pol.compressor.decode(lat[None])[0].cpu().numpy()
+                    imagined = pol.encoder.decode(lat[None])[0].cpu().numpy()
             screen.fill((24, 24, 28))
             screen.blit(frame_surface(render(s, env.track, env.render_params, VIEW)), (0, 0))
             lines = [f"seed  {spec.seed}  k {k}", f"instr {spec.instruction} {spec.direction}",

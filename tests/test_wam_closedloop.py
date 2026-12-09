@@ -14,7 +14,7 @@ from toycar.expert import EpisodeScore  # noqa: E402
 from wam import closedloop as CL  # noqa: E402
 from wam import drive as D  # noqa: E402
 from wam import model as M  # noqa: E402
-from wam.train import compressor_card_sha256  # noqa: E402
+from wam.legacy import LegacyWAM, compressor_card_sha256  # noqa: E402
 
 TINY = {"d": 64, "depth": 2}
 
@@ -179,12 +179,12 @@ def test_metrics():
 
 @pytest.fixture(scope="module")
 def tiny_run(tiny_root, tmp_path_factory):
-    """A Run directory (checkpoint.pt + config.json) holding a tiny, untrained WAM."""
+    """A Run directory (checkpoint.pt + config.json) holding a tiny, untrained legacy WAM."""
     run = tmp_path_factory.mktemp("wamrun") / "20260101-0000-tiny"
     run.mkdir()
     cfg = M.ModelConfig(**TINY)
     torch.manual_seed(0)
-    m = M.WAM(cfg)
+    m = LegacyWAM(cfg)
     torch.save({"state_dict": m.state_dict(), "config": cfg.to_dict(), "compressor": "vae-v1",
                 "compressor_card_sha256": compressor_card_sha256("vae-v1", tiny_root)}, run / "checkpoint.pt")
     (run / "config.json").write_text("{}")
