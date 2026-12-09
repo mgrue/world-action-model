@@ -22,6 +22,7 @@ from .track import (
     V1_TRACK,
     WIDE_FORK,
     Projection,
+    RelLabels,
     Route,
     Track,
     TrackParams,
@@ -29,6 +30,8 @@ from .track import (
     TrackSpec,
     draw_track,
     generate,
+    relative_labels,
+    relative_labels_batch,
 )
 
 __version__ = "0.1.0"
@@ -36,9 +39,9 @@ __version__ = "0.1.0"
 __all__ = [
     "A_LAT_MAX", "ACCEL", "INSTRUCTIONS", "EpisodeScore", "Expert", "ExpertAction", "ExpertParams",
     "Instruction", "score_episode", "summarize", "BRAKE", "CAR_LENGTH", "CAR_WIDTH", "DELTA_MAX", "DT", "R_MIN", "V_MAX",
-    "WHEELBASE", "Branch", "CarEnv", "Direction", "Info", "Projection", "RenderParams", "Route",
+    "WHEELBASE", "Branch", "CarEnv", "Direction", "Info", "Projection", "RelLabels", "RenderParams", "Route",
     "StartSpec", "State", "StepResult", "Termination", "Track", "TrackParams", "TrackReject", "TrackSpec",
-    "TRACK_STRIDE", "V1_TRACK", "WIDE_FORK", "draw_track", "generate", "__version__",
+    "TRACK_STRIDE", "V1_TRACK", "WIDE_FORK", "draw_track", "generate", "relative_labels", "relative_labels_batch", "__version__",
     "render", "step_state", "wrap",
 ]
 

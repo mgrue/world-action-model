@@ -463,6 +463,7 @@ class RelLabels:
     rel_heading: float      # rad, wrapped to (−π, π]
     branch: int             # 0 outer, 1 inner, −1 shared
     curvature_ahead: float  # 1/m, + = turning right of travel
+    station_m: float        # Station of the projection (bookkeeping, for EpisodeSet.labels)
 
 def relative_labels(track: Track, x: float, y: float, theta: float, direction: Direction) -> RelLabels
 def relative_labels_batch(track, states: np.ndarray, direction) -> dict[str, np.ndarray]   # (n, 4) → arrays
@@ -478,6 +479,7 @@ def relative_labels_batch(track, states: np.ndarray, direction) -> dict[str, np.
 
 - **Travel = the episode Direction**, not the car's nose. A turned-round car shows ≈ 180°. On readout Frames (displacement ≤ ±30°) the two coincide.
 - **Nearest Route**, not the Planned Branch's: it is observable and Driver-independent, and |lateral| equals the Crash rule's and Step 9's `dist_m`.
+- **Ties → outer within `TIE_M` = 1e-9 m** (`Track.nearest`, shared by `locate`). Off the Fork section both Routes are the same road and their distances differ only by rounding (≈ 1e-15 m); without the tolerance the choice, and so curvature ahead within 10 m of the fork section, would be a float coin flip.
 - Speed is not a label: the speed reading is in the Observation.
 
 ---
