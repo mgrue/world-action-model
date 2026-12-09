@@ -24,7 +24,7 @@ import numpy as np
 from .env import CarEnv
 from .physics import A_LAT_MAX, ACCEL, BRAKE, DELTA_MAX, DT, V_MAX, WHEELBASE, step_state, wrap
 from .state import Branch, Direction, Info, StartSpec, State, Termination
-from .track import Track, TrackParams
+from .track import Track, TrackSpec
 
 # -- Instructions (SPEC §2) -----------------------------------------------------------------
 Instruction = Literal["outer", "inner", "any"]
@@ -66,12 +66,12 @@ def _other(b: Branch) -> Branch:
 
 
 # -- speed profile (SPEC §4.1) --------------------------------------------------------------
-_PROFILES: dict[tuple[TrackParams, Branch, int, float, float], tuple[list[float], float]] = {}
+_PROFILES: dict[tuple[TrackSpec, Branch, int, float, float], tuple[list[float], float]] = {}
 
 
 def _profile(track: Track, branch: Branch, d: int, a_lat_plan: float, v_cap: float) -> tuple[list[float], float]:
     """(speeds on the travel-order grid, route length). Cached; a pure function of the key."""
-    key = (track.params, branch, d, a_lat_plan, v_cap)
+    key = (track.spec, branch, d, a_lat_plan, v_cap)
     hit = _PROFILES.get(key)
     if hit is not None:
         return hit

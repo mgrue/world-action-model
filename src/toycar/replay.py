@@ -20,7 +20,7 @@ from . import __version__
 from .env import CarEnv
 from .render import RenderParams
 from .state import StartSpec, State
-from .track import Track, TrackParams
+from .track import Track, TrackParams, TrackSpec
 
 
 def frame_sha256(frame: np.ndarray) -> str:
@@ -38,7 +38,7 @@ class Recording:
     seed: int
     start: StartSpec
     render_params: RenderParams
-    track_params: TrackParams
+    track_spec: TrackSpec
     actions: list[tuple[float, float]] = dataclasses.field(default_factory=list)
     states: list[list[float]] = dataclasses.field(default_factory=list)
     hashes: list[str] = dataclasses.field(default_factory=list)
@@ -56,7 +56,7 @@ class Recording:
             "seed": self.seed,
             "start": dataclasses.asdict(self.start),
             "render_params": dataclasses.asdict(self.render_params),
-            "track_params": dataclasses.asdict(self.track_params),
+            "track_spec": self.track_spec.to_json(),
             "toycar_version": __version__,
             "termination": termination,
         }
@@ -82,7 +82,10 @@ def load(path: str | Path) -> tuple[dict, np.ndarray, np.ndarray, np.ndarray]:
 
 
 def env_from_meta(meta: dict) -> tuple[CarEnv, StartSpec, RenderParams]:
-    track = Track(TrackParams(**_tuples(meta["track_params"])))
+    if "track_spec" in meta:
+        track = Track(TrackSpec.from_json(meta["track_spec"]))
+    else:  # recordings from before world v2
+        track = Track(TrackParams(**_tuples(meta["track_params"])))
     params = RenderParams(**_tuples(meta["render_params"]))
     start = StartSpec(**meta["start"])
     return CarEnv(track=track, render_params=params, max_steps=10**9), start, params

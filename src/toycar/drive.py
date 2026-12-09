@@ -71,7 +71,7 @@ class Driver:
         state, self.info = self.env.reset(seed, self.start)
         self.steer = self.throttle = 0.0
         if self.record_dir is not None:
-            self.recording = Recording(seed, self.start, self.env.render_params, self.env.track.params)
+            self.recording = Recording(seed, self.start, self.env.render_params, self.env.track.spec)
             self.recording.add(state, self.env.render())
 
     def end_episode(self, termination: str) -> None:

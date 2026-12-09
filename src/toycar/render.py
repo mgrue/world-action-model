@@ -10,7 +10,7 @@ import numpy as np
 
 from .physics import CAR_LENGTH, CAR_WIDTH
 from .state import State
-from .track import WORLD_M, Track, TrackParams
+from .track import KERB_M, ROAD_HALF_WIDTH_M, WORLD_M, Track, TrackSpec
 
 RGB = tuple[int, int, int]
 
@@ -37,17 +37,17 @@ _GRASS, _KERB, _ROAD = 0, 1, 2  # background class labels, also row order of the
 
 
 @lru_cache(maxsize=16)
-def _layout(track_params: TrackParams, resolution: int, supersample: int) -> tuple[np.ndarray, np.ndarray]:
+def _layout(track_spec: TrackSpec, resolution: int, supersample: int) -> tuple[np.ndarray, np.ndarray]:
     """Colour-independent background: (sub-pixel class labels (n, n) int8,
     per-output-pixel class counts (resolution, resolution, 3) float64). Read-only arrays."""
-    track = Track(track_params)
+    track = Track(track_spec)
     n = resolution * supersample
     c = (np.arange(n, dtype=np.float64) + 0.5) * (WORLD_M / n)
     px, py = np.meshgrid(c, c)  # px varies along columns (x), py along rows (y)
     d = track.distance_grid(px, py)
-    hw = track_params.road_half_width_m
+    hw = ROAD_HALF_WIDTH_M
     labels = np.full((n, n), _GRASS, dtype=np.int8)
-    labels[d < hw + track_params.kerb_width_m] = _KERB
+    labels[d < hw + KERB_M] = _KERB
     labels[d < hw] = _ROAD
     blocks = labels.reshape(resolution, supersample, resolution, supersample)
     counts = np.stack([(blocks == k).sum(axis=(1, 3)) for k in (_GRASS, _KERB, _ROAD)], axis=-1).astype(np.float64)
@@ -60,7 +60,7 @@ def render(state: State, track: Track, params: RenderParams = RenderParams(), re
     """Render one Frame: uint8 array of shape (resolution, resolution, 3)."""
     ss = params.supersample
     n = resolution * ss
-    labels, counts = _layout(track.params, resolution, ss)
+    labels, counts = _layout(track.spec, resolution, ss)
     palette = np.array([params.grass, params.kerb, params.road], dtype=np.float64)
     # Block average of integer colours: the sums are exact in float64, so this equals the
     # per-sub-pixel average bit for bit, for any colours.

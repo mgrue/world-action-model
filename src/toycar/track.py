@@ -1,4 +1,5 @@
-"""Track geometry: two closed Routes made of exact line and arc primitives (SPEC §2–3)."""
+"""Track geometry: two closed Routes made of exact line and arc primitives (SPEC §2–3), the Track
+spec that defines a Track, and the random Track generator `ff-1` (world v2 SPEC §2)."""
 
 from __future__ import annotations
 
@@ -12,6 +13,9 @@ from .physics import CAR_LENGTH, CAR_WIDTH, R_MIN, wrap
 from .state import Branch, State
 
 WORLD_M = 40.0
+ROAD_HALF_WIDTH_M = 2.5
+KERB_M = 0.3
+REACH_M = ROAD_HALF_WIDTH_M + KERB_M  # a car corner further than this from the centre line is a Crash
 _TWO_PI = 2.0 * math.pi
 
 
@@ -22,8 +26,70 @@ class TrackParams:
     end_radius_m: float = 7.5  # radius of left and right end arcs
     fork_length_m: float = 18.0  # chord length of the fork (must equal straight_m)
     bulge_m: float = 6.0  # apex offset of each branch from the straight's line
-    road_half_width_m: float = 2.5
-    kerb_width_m: float = 0.3
+    road_half_width_m: float = ROAD_HALF_WIDTH_M
+    kerb_width_m: float = KERB_M
+
+    def spec(self, name: str | None = None) -> TrackSpec:
+        """Validate this stadium Track and emit its Track spec (world v2 SPEC §2.1)."""
+        p = self
+        if (p.road_half_width_m, p.kerb_width_m) != (ROAD_HALF_WIDTH_M, KERB_M):
+            raise ValueError("road half-width and kerb width are fixed in world v2")
+        if p.fork_length_m != p.straight_m:
+            raise ValueError("fork_length_m must equal straight_m")
+        alpha, rho = fork_geometry(p.fork_length_m, p.bulge_m)
+        if not rho > R_MIN:
+            raise ValueError(f"branch arc radius {rho:.3f} m must exceed R_MIN {R_MIN:.3f} m")
+        reach = p.road_half_width_m + p.kerb_width_m
+        if not 2.0 * p.bulge_m - 2.0 * reach > 0:
+            raise ValueError("island is closed: bulge too small for the road width")
+        cx, cy = p.center
+        start = (cx - p.straight_m / 2.0, cy - p.end_radius_m, 0.0)
+        # inner branch apex vs bottom straight: kerbs must not touch
+        inner_apex_y = start[1] + p.bulge_m
+        bottom_y = cy + p.end_radius_m
+        if not (bottom_y - inner_apex_y) - 2.0 * reach > 0:
+            raise ValueError("inner branch kerb overlaps the bottom straight's kerb")
+        # whole road incl. kerb inside the frame (analytic extents)
+        x_lo, x_hi = cx - p.straight_m / 2.0 - p.end_radius_m, cx + p.straight_m / 2.0 + p.end_radius_m
+        y_lo, y_hi = start[1] - p.bulge_m, bottom_y
+        if x_lo - reach < 0 or y_lo - reach < 0 or x_hi + reach > WORLD_M or y_hi + reach > WORLD_M:
+            raise ValueError("road and kerb must lie within the 40 m × 40 m world")
+        tail = (("arc", p.end_radius_m, math.pi), ("line", p.straight_m), ("arc", p.end_radius_m, math.pi))
+        return TrackSpec("named", None, name, start, p.fork_length_m, p.bulge_m, tail)
+
+
+def fork_geometry(chord_m: float, bulge_m: float) -> tuple[float, float]:
+    """Symmetric 3-arc Fork: (α, ρ) with α = 2·atan(2b / c), ρ = c / (4·sin α)."""
+    alpha = 2.0 * math.atan(2.0 * bulge_m / chord_m)
+    return alpha, chord_m / (4.0 * math.sin(alpha))
+
+
+@dataclass(frozen=True)
+class TrackSpec:
+    """Everything that defines a Track (world v2 SPEC §2.1). Hashable: the key of every per-Track cache."""
+
+    generator: str  # "ff-1" for generated Tracks, "named" for TrackParams-built ones (V1_TRACK, WIDE_FORK)
+    seed: int | None  # Track seed (provenance only); None for named specs
+    name: str | None  # "v1" / "wide_fork" for named specs, else None
+    start: tuple[float, float, float]  # Fork pose (x, y, θ): Station 0, start of both Routes
+    chord_m: float  # Fork chord c
+    bulge_m: float  # Fork bulge b
+    tail: tuple[tuple, ...]  # primitives from the Merge back to the Fork: ("line", L) | ("arc", R, Δθ)
+
+    def to_json(self) -> dict:
+        return {"generator": self.generator, "seed": self.seed, "name": self.name, "start": list(self.start),
+                "chord_m": self.chord_m, "bulge_m": self.bulge_m, "tail": [list(p) for p in self.tail]}
+
+    @classmethod
+    def from_json(cls, d: dict) -> TrackSpec:
+        tail = tuple((p[0], *(float(v) for v in p[1:])) for p in d["tail"])
+        return cls(d["generator"], d.get("seed"), d.get("name"), tuple(float(v) for v in d["start"]),
+                   float(d["chord_m"]), float(d["bulge_m"]), tail)
+
+    def routes(self) -> tuple[Route, Route]:
+        alpha, rho = fork_geometry(self.chord_m, self.bulge_m)
+        return (Route("outer", self.start, [("arc", rho, -alpha), ("arc", rho, 2 * alpha), ("arc", rho, -alpha), *self.tail]),
+                Route("inner", self.start, [("arc", rho, alpha), ("arc", rho, -2 * alpha), ("arc", rho, alpha), *self.tail]))
 
 
 @dataclass(frozen=True)
@@ -157,50 +223,25 @@ class Route:
 
 
 class Track:
-    def __init__(self, params: TrackParams = TrackParams()) -> None:
-        self.params = params
-        p = params
-        if p.fork_length_m != p.straight_m:
-            raise ValueError("fork_length_m must equal straight_m")
-        alpha = 2.0 * math.atan(2.0 * p.bulge_m / p.fork_length_m)
-        rho = p.fork_length_m / (4.0 * math.sin(alpha))
+    def __init__(self, spec: TrackSpec | TrackParams | None = None) -> None:
+        if spec is None:
+            spec = V1_TRACK
+        elif isinstance(spec, TrackParams):
+            spec = spec.spec()
+        self.spec: TrackSpec = spec
+        alpha, rho = fork_geometry(spec.chord_m, spec.bulge_m)
         if not rho > R_MIN:
             raise ValueError(f"branch arc radius {rho:.3f} m must exceed R_MIN {R_MIN:.3f} m")
-        reach = p.road_half_width_m + p.kerb_width_m
-        if not 2.0 * p.bulge_m - 2.0 * reach > 0:
-            raise ValueError("island is closed: bulge too small for the road width")
-
-        cx, cy = p.center
-        start = (cx - p.straight_m / 2.0, cy - p.end_radius_m, 0.0)
-        tail = [("arc", p.end_radius_m, math.pi), ("line", p.straight_m), ("arc", p.end_radius_m, math.pi)]
-        self.outer = Route("outer", start, [("arc", rho, -alpha), ("arc", rho, 2 * alpha), ("arc", rho, -alpha), *tail])
-        self.inner = Route("inner", start, [("arc", rho, alpha), ("arc", rho, -2 * alpha), ("arc", rho, alpha), *tail])
+        self.outer, self.inner = spec.routes()
         self.length_m: float = self.outer.length_m
         self.fork_station_m: float = 0.0
         self.merge_station_m: float = 4.0 * rho * alpha
         if abs(self.inner.length_m - self.outer.length_m) > 1e-9:
             raise AssertionError("routes have different lengths")
 
-        # inner branch apex vs bottom straight: kerbs must not touch
-        inner_apex_y = start[1] + p.bulge_m
-        bottom_y = cy + p.end_radius_m
-        if not (bottom_y - inner_apex_y) - 2.0 * reach > 0:
-            raise ValueError("inner branch kerb overlaps the bottom straight's kerb")
-
-        # whole road incl. kerb inside the frame (analytic extents)
-        extents = [
-            cx - p.straight_m / 2.0 - p.end_radius_m,  # left end arc
-            cx + p.straight_m / 2.0 + p.end_radius_m,  # right end arc
-            start[1] - p.bulge_m,  # outer apex
-            bottom_y,  # bottom straight
-        ]
-        x_lo, x_hi, y_lo, y_hi = extents
-        if x_lo - reach < 0 or y_lo - reach < 0 or x_hi + reach > WORLD_M or y_hi + reach > WORLD_M:
-            raise ValueError("road and kerb must lie within the 40 m × 40 m world")
-
     @classmethod
     def default(cls) -> Track:
-        return cls(TrackParams())
+        return cls(V1_TRACK)
 
     def route(self, name: Branch) -> Route:
         if name == "outer":
@@ -236,5 +277,169 @@ class Track:
         ]
 
     def is_crash(self, state: State) -> bool:
-        limit = self.params.road_half_width_m + self.params.kerb_width_m
-        return any(self.distance_to_centerline(cx, cy) > limit for cx, cy in self.car_corners(state))
+        return any(self.distance_to_centerline(cx, cy) > REACH_M for cx, cy in self.car_corners(state))
+
+
+# -- named Track specs (world v2 SPEC §2.1) ---------------------------------------------------
+V1_TRACK = TrackParams().spec(name="v1")
+WIDE_FORK = TrackParams(bulge_m=7.0).spec(name="wide_fork")
+
+
+# -- the random Track generator ff-1 (world v2 SPEC §2.3) --------------------------------------
+GENERATOR_VERSION = "ff-1"
+GEN = dict(K=(4, 8), b=(5.5, 7.0), c_extra=(0.0, 6.0), lead=(1.0, 3.0), fork_tangent=(3.0, 8.0),
+           R=(4.5, 12.0), max_defl_deg=120.0, h=(10.0, 20.0), spread=(0.35, 1.0), L=(60.0, 140.0))
+R_MIN_GEN = 4.5  # m, every arc (Fork arcs and fillets)
+MARGIN_M = 0.7  # kerb edge to frame edge
+D_SEP_M = 8.0  # clearance between road parts far apart along the Route
+ISLAND_MIN_M = 5.4  # 2b − 2·REACH_M
+KEEP_CONVEX = 0.2  # convex-only Tracks kept with this probability
+TRACK_STRIDE = 100_000
+
+_LO, _HI = REACH_M + MARGIN_M, WORLD_M - REACH_M - MARGIN_M  # allowed centre-line box [3.5, 36.5]
+
+
+class TrackReject(Exception):
+    """`generate` or `check_spec` refused a Track; the message is the reason."""
+
+
+def _sample_route(route: Route, ds: float) -> tuple[np.ndarray, np.ndarray]:
+    s = np.arange(0.0, route.length_m, ds)
+    return s, np.array([route.pose_at(float(si))[:2] for si in s])
+
+
+def check_spec(spec: TrackSpec) -> None:
+    """The decided Track checks; raises TrackReject(reason). Radii ≥ R_MIN_GEN hold by construction."""
+    if 2.0 * spec.bulge_m - 2.0 * REACH_M < ISLAND_MIN_M:
+        raise TrackReject("island")
+    outer, inner = spec.routes()
+    if not (GEN["L"][0] <= outer.length_m <= GEN["L"][1]):
+        raise TrackReject("length")
+    s_gap = math.pi * D_SEP_M / 2.0
+    for route in (outer, inner):
+        s, xy = _sample_route(route, 0.25)
+        if xy.min() < _LO or xy.max() > _HI:
+            raise TrackReject("bounds")
+        d = np.hypot(xy[:, None, 0] - xy[None, :, 0], xy[:, None, 1] - xy[None, :, 1])
+        sep = np.abs(s[:, None] - s[None, :])
+        sep = np.minimum(sep, route.length_m - sep)
+        if np.any(d[sep >= s_gap] < D_SEP_M):
+            raise TrackReject("clearance")
+
+
+def _wrap_gen(a: float) -> float:
+    # the prototype's wrap to [−π, π); part of the generator's definition
+    return (a + math.pi) % _TWO_PI - math.pi
+
+
+def _polygon(seed: int) -> tuple[TrackSpec, np.ndarray]:
+    """Steps 1–4: Fork, polygon, fillets, rotate and place. Returns (spec, fillet deflections)."""
+    g = GEN
+    rng = np.random.default_rng(seed)
+    # 1. Fork
+    b = rng.uniform(*g["b"])
+    cmin = next(cc for cc in np.arange(10.0, 40.0, 0.05) if fork_geometry(cc, b)[1] >= R_MIN_GEN)
+    c = rng.uniform(cmin + g["c_extra"][0], cmin + g["c_extra"][1])
+    alpha, rho = fork_geometry(c, b)
+    if rho < R_MIN_GEN:
+        raise TrackReject("fork_radius")
+    lead_b, lead_a = rng.uniform(*g["lead"], 2)
+    tA, tB = rng.uniform(*g["fork_tangent"], 2)
+    Ef = tA + lead_b + c + lead_a + tB
+    # 2. polygon: Fork edge A→B along +x at y = 0, interior +y (right of travel, y down)
+    K = int(rng.integers(g["K"][0], g["K"][1] + 1))
+    h = rng.uniform(*g["h"])
+    C = np.array([0.0, h])
+    A = np.array([-Ef / 2, 0.0])
+    B = np.array([Ef / 2, 0.0])
+    aB = math.atan2(B[1] - C[1], B[0] - C[0])
+    aA = math.atan2(A[1] - C[1], A[0] - C[0])
+    span = (aA - aB) % _TWO_PI
+    m = K - 2
+    u = np.sort((np.arange(m) + 0.5 + rng.uniform(-0.35, 0.35, m)) / m)
+    angs = aB + span * u
+    rB = np.hypot(*(B - C))
+    rA = np.hypot(*(A - C))
+    rad = rng.uniform(*g["spread"], m) * rng.uniform(0.8 * min(rA, rB), 1.2 * max(rA, rB))
+    Q = np.stack([C[0] + rad * np.cos(angs), C[1] + rad * np.sin(angs)], axis=1)
+    pts = np.vstack([A, B, Q])  # edge 0 is the Fork edge
+    n = len(pts)
+    E = np.roll(pts, -1, axis=0) - pts
+    elen = np.hypot(E[:, 0], E[:, 1])
+    head = np.arctan2(E[:, 1], E[:, 0])
+    defl = np.array([_wrap_gen(head[i] - head[i - 1]) for i in range(n)])
+    if abs(defl.sum() - _TWO_PI) > 1e-6:
+        raise TrackReject("turning")
+    if np.any(np.abs(defl) > math.radians(g["max_defl_deg"])):
+        raise TrackReject("defl")
+    # 3. fillets: tangent budget half of each adjacent edge; the Fork edge gives tA at A, tB at B
+    budget_in = 0.5 * np.roll(elen, 1)
+    budget_out = 0.5 * elen
+    budget_out[0] = tA
+    budget_in[1] = tB
+    Rmax = np.minimum(budget_in, budget_out) / np.tan(np.abs(defl) / 2)
+    R = np.minimum(rng.uniform(*g["R"], n), Rmax)
+    if np.any(R < R_MIN_GEN):
+        raise TrackReject("fillet")
+    T = R * np.tan(np.abs(defl) / 2)
+    straight = elen - T - np.roll(T, -1)
+    straight[0] = Ef - T[0] - T[1]
+    # 4. rotate, then place inside the allowed box
+    rot = rng.uniform(0, _TWO_PI)
+    cr, sr = math.cos(rot), math.sin(rot)
+    fx = A[0] + tA + lead_b
+    start = (cr * fx - sr * 0.0, sr * fx + cr * 0.0, _wrap_gen(head[0] + rot))
+    lead_after = Ef - tA - lead_b - c - T[1]
+    lead_before = tA + lead_b - T[0]
+    tail: list[tuple] = []
+    if lead_after > 1e-9:
+        tail.append(("line", float(lead_after)))
+    for j in range(1, n + 1):
+        i = j % n
+        tail.append(("arc", float(R[i]), float(defl[i])))
+        if i == 0:
+            if lead_before > 1e-9:
+                tail.append(("line", float(lead_before)))
+        elif straight[i] > 1e-9:
+            tail.append(("line", float(straight[i])))
+    spec = TrackSpec(GENERATOR_VERSION, seed, None, tuple(float(v) for v in start), float(c), float(b), tuple(tail))
+    _, xy = _sample_route(spec.routes()[0], 0.5)
+    ext = xy.max(0) - xy.min(0)
+    if np.any(ext > _HI - _LO):
+        raise TrackReject("too_big")
+    off = _LO + rng.uniform(0, 1, 2) * (_HI - _LO - ext) - xy.min(0)
+    start = (float(start[0] + off[0]), float(start[1] + off[1]), float(start[2]))
+    return TrackSpec(GENERATOR_VERSION, seed, None, start, float(c), float(b), tuple(tail)), defl
+
+
+def generate(seed: int) -> TrackSpec:
+    """Track seed → Track spec, or raise TrackReject(reason)."""
+    try:
+        spec, _ = _polygon(seed)
+        check_spec(spec)
+    except AssertionError as e:  # a Route that does not close
+        raise TrackReject("closure") from e
+    return spec
+
+
+def is_convex(spec: TrackSpec) -> bool:
+    """No concave corner: every tail arc turns clockwise (Δθ > 0)."""
+    return all(p[2] > 0 for p in spec.tail if p[0] == "arc")
+
+
+def thinned(spec: TrackSpec) -> bool:
+    """Convex thinning: a convex Track is dropped unless default_rng([seed, 99]).random() < KEEP_CONVEX."""
+    return is_convex(spec) and not np.random.default_rng([spec.seed, 99]).random() < KEEP_CONVEX
+
+
+def draw_track(block: int, k: int) -> TrackSpec:
+    """The Track for slot k of a block: the first accepted seed of block + k·TRACK_STRIDE + attempt."""
+    base = block + k * TRACK_STRIDE
+    for attempt in range(TRACK_STRIDE):
+        try:
+            spec = generate(base + attempt)
+        except TrackReject:
+            continue
+        if not thinned(spec):
+            return spec
+    raise RuntimeError(f"no Track accepted in {TRACK_STRIDE} seeds from {base}")

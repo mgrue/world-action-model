@@ -22,7 +22,7 @@ from toycar.env import CarEnv
 from toycar.expert import EpisodeScore, Expert, ExpertParams, Instruction, score_episode, start_spec
 from toycar.render import RenderParams
 from toycar.state import Direction, Info, StartSpec, State
-from toycar.track import Track
+from toycar.track import WIDE_FORK, Track
 
 # -- Stress conditions (SPEC §8.1) ----------------------------------------------------------
 COLOUR_CONDITIONS = ("brown_grass", "light_road", "blue_car", "no_kerb")
@@ -49,7 +49,7 @@ class EpisodeSpec:
 def condition_track(condition: str) -> Track:
     """The Track an episode under `condition` drives on (shared, read-only)."""
     if condition == "wide_fork":
-        return Track(PROBES["wide_fork"].track_params)
+        return Track(WIDE_FORK)
     return Track.default()
 
 

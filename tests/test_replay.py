@@ -11,7 +11,7 @@ def _record(tmp_path, n=120):
     start = StartSpec(direction="cw", route="outer", speed=0.0)
     env = CarEnv(max_steps=10**9)
     s, _ = env.reset(11, start)
-    rec = Recording(11, start, env.render_params, env.track.params)
+    rec = Recording(11, start, env.render_params, env.track.spec)
     rec.add(s, env.render())
     rng = np.random.default_rng(3)
     for _ in range(n):
@@ -31,7 +31,7 @@ def test_replay_roundtrip(tmp_path):
         assert z["actions"].dtype == np.float64 and z["actions"].shape[1] == 2
         assert z["states"].shape == (len(z["actions"]) + 1, 4)
         assert z["frame_sha256"].shape == (len(z["states"]),)
-    assert set(meta) == {"seed", "start", "render_params", "track_params", "toycar_version", "termination"}
+    assert set(meta) == {"seed", "start", "render_params", "track_spec", "toycar_version", "termination"}
     assert replay.main([str(path)]) == 0
 
 
@@ -50,3 +50,20 @@ def test_export_png(tmp_path):
     path = _record(tmp_path, n=5)
     n = replay.export_png(path, tmp_path / "png")
     assert n == 6 and (tmp_path / "png" / "frame_00005.png").exists()
+
+
+def test_replay_pre_v2_recording(tmp_path):
+    """Recordings from before world v2 store `track_params`; they still replay."""
+    import dataclasses
+
+    from toycar import TrackParams
+
+    path = _record(tmp_path)
+    with np.load(path) as z:
+        data = {k: z[k] for k in z.files}
+    meta = json.loads(str(data["meta"]))
+    del meta["track_spec"]
+    meta["track_params"] = dataclasses.asdict(TrackParams())
+    data["meta"] = np.array(json.dumps(meta))
+    np.savez_compressed(path, **data)
+    assert replay.verify(path)[0]
