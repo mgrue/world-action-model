@@ -170,6 +170,24 @@ encoder cost it little. World v2 changes the world, not the model. The buildable
 - **Check:** the spec's hand-off certificate. The clean Expert passes, each Saboteur fails exactly
   its gate, Observations match between dataset and closed loop, v1 results reproduce, and no
   learned Driver can see the State.
+- **Build slices.** Each slice ends with its tests green and one commit on `master`. Slices
+  2, 3 and 4 can run in parallel after slice 1, and slices 8 and 9 after slice 7.
+
+  | # | Slice | Spec | Done when | Needs |
+  |---|---|---|---|---|
+  | 0 | v1 reference files | §15 | `tests/golden/render_v1.npz` written with today's renderer; the bit-identity test passes | — |
+  | 1 | Tracks (`toycar.track`) | §2 | `test_track`: golden `ff-1` specs, JSON round trip, `Track(V1_TRACK)` equals today's Track, bad specs rejected, thinning stream, stride guard; ≤ 150 ms per Track | — |
+  | 2 | Track-relative labels | §6 | `test_labels`: cw / ccw signs, \|lateral\| = centre-line distance, branch in and out of the Fork; ≤ 0.1 ms per pose | 1 |
+  | 3 | Looks and renderer (`toycar.look`, `toycar.render`) | §3 | `test_look` (golden Look sets, contrast, held-out wedges, `heldout` χ²) and `test_render` (v1 bit-identity, cached = uncached); ≥ 10k Frames/s | 0, 1 |
+  | 4 | Expert and Recoverable starts (`toycar.env`, `toycar.expert`) | §4 | `test_env`: `accept` redraws, 0 redraws on v1 seeds 0–99, `start_redraws`; `test_expert` unchanged | 1 |
+  | 5 | Observation (`toycar.observe`) | §5 | `test_observe`: Pre-history geometry, speed-sensor statistics (parity waits for 6) | 3, 4 |
+  | 6 | Dataset v2 format and code (`toycar.dataset`, `replay`, `drive`) | §7 | `test_dataset` on a tiny set (determinism, schemas, hash, Displaced Frames, `eval_picks`, Windows, v1 opens, cache rebuild); `Observer` parity | 2–5 |
+  | 7 | Encoder and samplers (`wam.encoder`, `wam.data`, `compressor`, `carcheck`) | §8, §9 | `test_wam_data`; `vae-v1` loads as `Encoder(kind="vae")` | 6 |
+  | 8 | Readout (`wam.readout`) | §11 | `test_wam_readout`: stub-Encoder fit / predict, card refusal, full table, verdict thresholds | 7 |
+  | 9 | WAM on the Observation (`model`, `flow`, `train`, `policy`) | §10, §13 | 194-Token tests; one `LegacyPolicy` test per old State path; `wam-v1` offline Step 7 metrics to 1e-3 | 7 |
+  | 10 | Closed loop v2 (`drive`, `closedloop`, `evaluate`, `fork_reference`) | §12, §13 | `test_wam_drive`, `test_wam_closedloop`; `closedloop eval wam-v1 --sets v1` reproduces Step 9 within tolerance | 4, 5, 9 |
+  | 11 | Record and certify | §7.6, §16 | full Dataset v2 with 0 Expert crashes, `verify` passes, certificate checks 1–7 pass; results here | all |
+
 - **Next:** retrain encoders and WAMs on world v2 and compare them with the fixed-Track results
   (a separate map).
 
