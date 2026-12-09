@@ -194,10 +194,10 @@ def test_promote_and_load(run, tmp_path):  # 11
     dest = C.promote(run, "t1", force=True, root=root)
     assert sorted(p.name for p in dest.iterdir()) == ["card.json", "model.pt"]
     card = json.loads((dest / "card.json").read_text())
-    for k in ("name", "created", "source_run", "git_commit", "git_dirty", "code_sha256", "torch_version", "device",
+    for k in ("name", "kind", "created", "source_run", "git_commit", "git_dirty", "code_sha256", "torch_version", "device",
               "dataset", "manifest_sha256", "split", "stats_frames", "config", "final", "check", "latent_std"):
         assert k in card, k
-    assert card["name"] == "t1" and card["forced"] and card["check"]["clean"]["verdict"] != "PASS"
+    assert card["name"] == "t1" and card["kind"] == "vae" and card["forced"] and card["check"]["clean"]["verdict"] != "PASS"
     assert _abs_paths(card) == []
     with pytest.raises(FileExistsError):
         C.promote(run, "t1", force=True, root=root)
