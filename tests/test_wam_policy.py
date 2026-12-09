@@ -10,6 +10,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from toycar import State  # noqa: E402
 from toycar.dataset import open_dataset  # noqa: E402
 from wam import compressor as C  # noqa: E402
 from wam import flow as Fl  # noqa: E402
@@ -157,7 +158,8 @@ def test_real_checkpoint():  # 23
     es = open_dataset(REPO / "data/step3-v1", check=False).split("val")
     w = es.eval_subset(8, future_frames=())
     items = [w[i] for i in range(len(w))]
-    r = pol.act(np.stack([it["obs_frame"] for it in items]), np.stack([it["state"] for it in items]),
+    r = pol.act(np.stack([it["obs_frames"][-1] for it in items]),
+                np.stack([State(*map(float, it["state_raw"])).features() for it in items]),
                 [int(it["instruction"]) for it in items], n_samples=2, seed=0, return_latents=True)
     assert r.actions.shape == (8, 2, 16, 2) and r.actions.min() >= -1 and r.actions.max() <= 1
     assert r.latents.shape == (8, 2, 8, 16, 8, 8)

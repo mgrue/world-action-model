@@ -193,18 +193,21 @@ def print_table(summary: Mapping, label: str) -> None:
 
 
 def check(originals: np.ndarray, reconstructions: np.ndarray, states, render_params: Sequence[RenderParams],
-          track: Track, *, branch, label: str | None = None) -> dict:
-    """The full check over Frames aligned by index. Returns {slice: stats, …, "rows": per-Frame rows}."""
+          track: Track | Sequence[Track], *, branch, label: str | None = None) -> dict:
+    """The full check over Frames aligned by index. `track` is one Track or one per Frame (world v2 data).
+    Returns {slice: stats, …, "rows": per-Frame rows}."""
     n = len(originals)
-    if not (len(reconstructions) == len(states) == len(render_params) == len(branch) == n):
-        raise ValueError("originals, reconstructions, states, render_params and branch must align per Frame")
-    bgs: dict[RenderParams, np.ndarray] = {}
+    tracks = [track] * n if isinstance(track, Track) else list(track)
+    if not (len(reconstructions) == len(states) == len(render_params) == len(branch) == len(tracks) == n):
+        raise ValueError("originals, reconstructions, states, render_params, track and branch must align per Frame")
+    bgs: dict = {}
     rows = []
     for i in range(n):
-        rp = render_params[i]
-        if rp not in bgs:
-            bgs[rp] = background(track, rp)
-        rows.append(score_frame(originals[i], reconstructions[i], _as_state(states[i]), rp, bgs[rp], track,
+        rp, tr = render_params[i], tracks[i]
+        key = (tr.spec, rp)
+        if key not in bgs:
+            bgs[key] = background(tr, rp)
+        rows.append(score_frame(originals[i], reconstructions[i], _as_state(states[i]), rp, bgs[key], tr,
                                 int(branch[i])))
     out = summarise(rows, label)
     out["rows"] = rows

@@ -227,7 +227,7 @@ def inputs(w: Windows) -> Inputs:
     frames = np.empty((n, 64, 64, 3), np.uint8)
     state = np.empty((n, 5), np.float32)
     for j in range(n):
-        frames[j] = es._render(int(e[j]), int(t[j]), es.render_params(int(e[j])))
+        frames[j] = es.frames(int(e[j]), [int(t[j])], w.look)[0]
         state[j] = State(*map(float, a["states"][e[j], t[j]])).features()
     labels = a["clean"][e[:, None], t[:, None] + np.arange(H)].astype(np.float64)
     return Inputs(frames, state, a["instruction"][e].astype(np.int64), labels, e, t)
@@ -273,16 +273,14 @@ def imagined_future(policy, w: Windows, seed: int) -> dict:
     next to the vae-v1 reconstruction floor and the true Frame itself."""
     if not policy.config.video_stream or len(w) == 0:
         return {}
-    es, track = w.episodes, w.episodes.track
+    es = w.episodes
     a = es.arrays
     x = inputs(w)
     _, imag = sample_chunks(policy, x, 1, seed, decode=True)  # (n, 1, K, 64, 64, 3)
     ks = [int(k) for k in policy.future_k]
     true = np.empty((len(x.e), len(ks), 64, 64, 3), np.uint8)
     for j, (e, t) in enumerate(zip(x.e, x.t)):
-        rp = es.render_params(int(e))
-        for i, k in enumerate(ks):
-            true[j, i] = es._render(int(e), int(t) + k, rp)
+        true[j] = es.frames(int(e), [int(t) + k for k in ks], w.look)
     rec = policy.compressor.reconstruct(true.reshape(-1, 64, 64, 3)).reshape(true.shape)
     bgs: dict = {}
     out: dict = {"n": int(len(x.e)), "per_k": {}}
@@ -290,7 +288,7 @@ def imagined_future(policy, w: Windows, seed: int) -> dict:
         rows: dict[str, list] = {"imagined": [], "reconstruction": [], "true": []}
         for j, (e, t) in enumerate(zip(x.e, x.t)):
             e, tk = int(e), int(t) + k
-            rp = es.render_params(e)
+            rp, track = es.look(e, w.look), es.track(e)
             if e not in bgs:
                 bgs[e] = cc.background(track, rp)
             st = State(*map(float, a["states"][e, tk]))
@@ -468,7 +466,7 @@ def sheet_data(policy, ds, sub: Subsets, ref: np.ndarray, sz: Mapping | None = N
     a, imag = sample_chunks(policy, x, S, SEEDS["sheet"], decode=policy.config.video_stream)
     es = gw.episodes
     ks = [k for k in SHEET_K if k <= policy.horizon]
-    true = np.stack([np.stack([es._render(int(e), int(t) + k, es.render_params(int(e))) for k in ks])
+    true = np.stack([es.frames(int(e), [int(t) + k for k in ks], gw.look)
                      for e, t in zip(x.e, x.t)]) if len(x.e) else np.zeros((0, len(ks), 64, 64, 3), np.uint8)
     fk = [int(k) for k in policy.future_k]
     im = None

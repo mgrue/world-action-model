@@ -13,7 +13,7 @@ from .physics import CAR_LENGTH, CAR_WIDTH
 from .state import State
 from .track import KERB_M, ROAD_HALF_WIDTH_M, WORLD_M, Track, TrackSpec
 
-__all__ = ["RGB", "Background", "LookSpec", "RenderParams", "background", "render"]
+__all__ = ["RGB", "Background", "LookSpec", "RenderParams", "background", "draw", "render"]
 
 SUPERSAMPLE = 4
 NOSE_FRACTION = V1_LOOK.nose_frac  # the v1 car's nose fraction
@@ -113,17 +113,27 @@ class Background:
     car patch indexes the palette. A new v1 colour set then costs ≈ 0.1 ms instead of a full build.
     """
 
-    def __init__(self, track_spec: TrackSpec, look: LookSpec, resolution: int, ss: int) -> None:
+    def __init__(self, track_spec: TrackSpec | None, look: LookSpec, resolution: int, ss: int,
+                 sub: np.ndarray | None = None) -> None:
+        """`sub`, if given, is the (n, n, 3) uint8 sub-pixel background of (Track spec, Look), e.g. a row
+        of the dataset's disk cache; the Track spec is then not needed."""
         self.look, self.resolution, self.supersample = look, resolution, ss
         n = resolution * ss
         u = (np.arange(resolution) + 0.5) / resolution - 0.5  # output-pixel centres in (−0.5, 0.5)
         gu, gw = np.meshgrid(u, u)  # gu: column, gw: row
         self.grad = (look.grad_levels * 2 * (gu * math.cos(look.grad_dir) + gw * math.sin(look.grad_dir)))[..., None]
         self.wb = np.array(look.wb, dtype=np.float64)
-        self._classes = _classes(track_spec, n)
         self._sub: np.ndarray | None = None
         self._palette: np.ndarray | None = None
-        if _is_flat(look):
+        if sub is not None:
+            if sub.shape != (n, n, 3) or sub.dtype != np.uint8:
+                raise ValueError(f"sub must be ({n}, {n}, 3) uint8, got {sub.shape} {sub.dtype}")
+            self._sub = sub
+            mean = _block_mean(sub, ss)
+        elif track_spec is None:
+            raise ValueError("a Background needs a Track spec or a sub-pixel background")
+        elif _is_flat(look):
+            self._classes = _classes(track_spec, n)
             colours = np.array([look.grass, look.kerb, look.road], dtype=np.float64)
             self._palette = np.clip(np.round(colours), 0, 255)  # uint8 values, held as float64
             mean = _class_counts(track_spec, resolution, ss) @ self._palette / (ss * ss)
@@ -186,9 +196,12 @@ def render(state: State, track: Track, look: LookSpec | RenderParams = V1_LOOK, 
         look = _lift(look)
     else:
         ss = SUPERSAMPLE
-    bg = _background(track.spec, look, resolution, ss)
-    out = bg.base.copy()
-    return _draw_car(out, bg, state)
+    return draw(_background(track.spec, look, resolution, ss), state)
+
+
+def draw(bg: Background, state: State) -> np.ndarray:
+    """One Frame: the car at `state` over a prepared background (`render` without the cache lookup)."""
+    return _draw_car(bg.base.copy(), bg, state)
 
 
 def _draw_car(out: np.ndarray, bg: Background, state: State) -> np.ndarray:

@@ -19,6 +19,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from toycar import State
 from toycar.dataset import open_dataset
 
 from . import compressor as C
@@ -138,9 +139,13 @@ class WindowSampler:
 
 
 def render_batch(w, idx) -> dict[str, np.ndarray]:
+    """The v1 WAM's inputs from world v2 Windows: the Frame at t (`obs_frames[-1]`) and the State
+    features of `state_raw` (legacy State-input path, until the WAM moves to the Observation)."""
     items = [w[int(i)] for i in idx]
-    return {k: np.stack([it[k] for it in items]) for k in ("obs_frame", "future_frames", "state", "instruction",
-                                                           "actions")}
+    out = {k: np.stack([it[k] for it in items]) for k in ("future_frames", "instruction", "actions")}
+    out["obs_frame"] = np.stack([it["obs_frames"][-1] for it in items])
+    out["state"] = np.stack([State(*map(float, it["state_raw"])).features() for it in items])
+    return out
 
 
 def to_batch(raw: dict, comp: C.Compressor, cfg: ModelConfig, dev: torch.device) -> dict:

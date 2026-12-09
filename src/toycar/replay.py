@@ -1,6 +1,10 @@
-"""Drive recordings (.npz) and the replay tool (SPEC §7).
+"""Drive recordings (.npz) and the replay tool (Step 1 SPEC §7, world v2 SPEC §7.11).
 
     uv run python -m toycar.replay FILE [--show] [--export-png DIR]
+
+Recording format 2 stores the Track spec and the Look spec; format-1 recordings (v1 `render_params`,
+and `track_params` before world v2) load through `V1_TRACK` / `lift_render_params`. `--show` replays
+through an `Observer` and shows the three observed Frames (t − 6, t − 3, t) next to the full view.
 """
 
 from __future__ import annotations
@@ -18,9 +22,12 @@ import numpy as np
 
 from . import __version__
 from .env import CarEnv
-from .render import RenderParams
+from .look import LookSpec, RenderParams, lift_render_params
+from .observe import OBS_OFFSETS, Observer
 from .state import StartSpec, State
-from .track import Track, TrackParams, TrackSpec
+from .track import V1_TRACK, Track, TrackParams, TrackSpec
+
+RECORDING_FORMAT = 2
 
 
 def frame_sha256(frame: np.ndarray) -> str:
@@ -37,7 +44,7 @@ class Recording:
 
     seed: int
     start: StartSpec
-    render_params: RenderParams
+    look: LookSpec | RenderParams  # a v1 RenderParams is stored as its lifted Look
     track_spec: TrackSpec
     actions: list[tuple[float, float]] = dataclasses.field(default_factory=list)
     states: list[list[float]] = dataclasses.field(default_factory=list)
@@ -52,10 +59,12 @@ class Recording:
     def save(self, directory: str | Path, termination: str) -> Path:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
+        look = lift_render_params(self.look) if isinstance(self.look, RenderParams) else self.look
         meta = {
+            "format_version": RECORDING_FORMAT,
             "seed": self.seed,
             "start": dataclasses.asdict(self.start),
-            "render_params": dataclasses.asdict(self.render_params),
+            "look": look.to_json(),
             "track_spec": self.track_spec.to_json(),
             "toycar_version": __version__,
             "termination": termination,
@@ -81,21 +90,26 @@ def load(path: str | Path) -> tuple[dict, np.ndarray, np.ndarray, np.ndarray]:
         return meta, z["actions"], z["states"], z["frame_sha256"]
 
 
-def env_from_meta(meta: dict) -> tuple[CarEnv, StartSpec, RenderParams]:
+def env_from_meta(meta: dict) -> tuple[CarEnv, StartSpec, LookSpec]:
     if "track_spec" in meta:
-        track = Track(TrackSpec.from_json(meta["track_spec"]))
-    else:  # recordings from before world v2
-        track = Track(TrackParams(**_tuples(meta["track_params"])))
-    params = RenderParams(**_tuples(meta["render_params"]))
+        spec = TrackSpec.from_json(meta["track_spec"])
+    elif "track_params" in meta:  # recordings from before world v2
+        spec = TrackParams(**_tuples(meta["track_params"])).spec()
+    else:
+        spec = V1_TRACK
+    if meta.get("format_version", 1) >= 2:
+        look = LookSpec.from_json(meta["look"])
+    else:
+        look = lift_render_params(RenderParams(**_tuples(meta["render_params"])))
     start = StartSpec(**meta["start"])
-    return CarEnv(track=track, look=params, max_steps=10**9), start, params
+    return CarEnv(track=Track.of(spec), look=look, max_steps=10**9), start, look
 
 
 def verify(path: str | Path) -> tuple[bool, str]:
     """Replay a recording headlessly and compare States (exact) and frame hashes."""
     meta, actions, states, hashes = load(path)
-    env, start, params = env_from_meta(meta)
-    state, _ = env.reset(meta["seed"], start, look=params)
+    env, start, look = env_from_meta(meta)
+    state, _ = env.reset(meta["seed"], start, look=look)
 
     def check(k: int, s: State) -> str | None:
         got = state_row(s)
@@ -122,12 +136,27 @@ def verify(path: str | Path) -> tuple[bool, str]:
 def frames(path: str | Path):
     """Yield the replayed 64×64 frames (reset frame first)."""
     meta, actions, _, _ = load(path)
-    env, start, params = env_from_meta(meta)
-    env.reset(meta["seed"], start, look=params)
+    env, start, look = env_from_meta(meta)
+    env.reset(meta["seed"], start, look=look)
     yield env.render()
     for action in actions:
         env.step(action)
         yield env.render()
+
+
+def observations(path: str | Path, instruction: str = "any"):
+    """Yield (full-view Frame, Observation) per Tick, replayed through an `Observer`. Recordings carry no
+    Instruction, so `instruction` only fills the Observation's field; the episode seed is the recording's."""
+    meta, actions, _, _ = load(path)
+    env, start, look = env_from_meta(meta)
+    state, info = env.reset(meta["seed"], start, look=look)
+    obs = Observer()
+    obs.reset(env.track, look, state, info.direction, instruction, int(meta["seed"]))
+    yield env.render(), obs.observation()
+    for action in actions:
+        r = env.step(action)
+        obs.step(r.state)
+        yield env.render(), obs.observation()
 
 
 def export_png(path: str | Path, out_dir: str | Path) -> int:
@@ -148,19 +177,26 @@ def export_png(path: str | Path, out_dir: str | Path) -> int:
 def show(path: str | Path) -> None:
     import pygame
 
+    side = 512 // len(OBS_OFFSETS)
     pygame.init()
-    screen = pygame.display.set_mode((512, 512))
-    pygame.display.set_caption(f"toycar replay — {Path(path).name}")
+    screen = pygame.display.set_mode((512, 512 + side))
+    pygame.display.set_caption(f"toycar replay — {Path(path).name} (bottom: observed Frames t{OBS_OFFSETS[0]} … t)")
     clock = pygame.time.Clock()
+
+    def blit(img: np.ndarray, size: int, at: tuple[int, int]) -> None:
+        surf = pygame.surfarray.make_surface(img.swapaxes(0, 1))
+        screen.blit(pygame.transform.scale(surf, (size, size)), at)
+
     try:
-        for frame in frames(path):
+        for frame, obs in observations(path):
             for event in pygame.event.get():
                 if event.type == pygame.QUIT or (
                     event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_q)
                 ):
                     return
-            surf = pygame.surfarray.make_surface(frame.swapaxes(0, 1))
-            screen.blit(pygame.transform.scale(surf, (512, 512)), (0, 0))
+            blit(frame, 512, (0, 0))
+            for j, f in enumerate(obs.frames[0]):
+                blit(f, side, (j * side, 512))
             pygame.display.flip()
             clock.tick(15)
     finally:

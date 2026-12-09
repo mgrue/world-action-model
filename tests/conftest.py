@@ -29,10 +29,24 @@ TINY_LENGTH = 60
 
 @pytest.fixture(scope="session")
 def tiny_data(tmp_path_factory):
-    """A tiny recorded Step 3 dataset (Step 4 tests)."""
+    """A tiny recorded v1 dataset (format 1: the v1 Track), for the v1 model code (Steps 4–9 tests)."""
     from toycar import dataset as D
 
-    return D.record(tmp_path_factory.mktemp("tiny") / "tiny", episodes=TINY_EPISODES, length=TINY_LENGTH, workers=2)
+    return D.record(tmp_path_factory.mktemp("tiny") / "tiny", episodes=TINY_EPISODES, length=TINY_LENGTH, workers=2,
+                    format_version=1)
+
+
+TINY_V2_EPISODES = {"train": 3, "val": 3, "test": 3}
+TINY_V2_LENGTH = 40
+
+
+@pytest.fixture(scope="session")
+def tiny_v2(tmp_path_factory):
+    """A tiny recorded Dataset v2 (world v2 SPEC §15: 3 episodes per split, 40 Ticks)."""
+    from toycar import dataset as D
+
+    return D.record(tmp_path_factory.mktemp("tiny_v2") / "tiny_v2", episodes=TINY_V2_EPISODES, length=TINY_V2_LENGTH,
+                    workers=2)
 
 
 TINY_VAE = {"channels": [8, 8, 16, 16], "blocks": 1, "z": 16}

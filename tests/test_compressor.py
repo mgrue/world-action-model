@@ -98,7 +98,8 @@ def test_encode_windows(tiny_data):  # 6
     es = open_dataset(tiny_data, check=False).split("val")
     w = es.windows()
     items = [w[i] for i in (0, 7, 20)]
-    batch = {k: torch.from_numpy(np.stack([it[k] for it in items])) for k in ("obs_frame", "future_frames")}
+    batch = {"obs_frame": torch.from_numpy(np.stack([it["obs_frames"][-1] for it in items])),
+             "future_frames": torch.from_numpy(np.stack([it["future_frames"] for it in items]))}
     comp = tiny_compressor()
     obs, fut = comp.encode_windows(batch)
     assert obs.shape == (3, 16, 8, 8) and fut.shape == (3, 16, 16, 8, 8)
