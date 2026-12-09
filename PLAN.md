@@ -146,6 +146,33 @@ loss   = mse(model(x_t, t, conditioning), noise - clean)
 - The scripted controller is the upper bound.
 - The gap shows the cost of imitation, and makes the comparison with classical control concrete.
 
+## Part 4: world v2
+
+### 12. World v2: random Tracks, varied looks, perception instead of State
+Step 10a found that on one fixed Track the background is fully predictable. Every JEPA
+objective learned it and dropped the car. The WAM also got the true pose as an input, so a car-blind
+encoder cost it little. World v2 changes the world, not the model. The buildable spec is
+`.scratch/world-v2/SPEC.md`; its map is `.scratch/world-v2/MAP.md`.
+- **Random Tracks:** one Track per episode from a seeded generator. Each Track is a closed loop
+  of lines and arcs with 4–8 rounded corners and always one symmetric Fork, so the
+  `outer` / `inner` / `any` test stays. Held-out Tracks for val, test and closed loop.
+- **Looks:** per-episode colours, lighting and grass / road texture, and a visual-only car shape.
+  Eight held-out Look Probes (unseen hues, dim / bright, checker grass, wedge nose, decor).
+- **The model sees an Observation, not the State:** three Frames (t − 6, t − 3, t) and a noisy
+  wheel-speed reading, plus the Instruction. The State, the Track and the Direction become
+  training labels only. The WAM grows to 194 Tokens.
+- **Track-relative labels:** lateral offset and heading relative to the road. They define an
+  encoder readout gate (held-out Tracks × training Looks) and new closed-loop metrics.
+- **Dataset v2** (`data/step3-v2`): 4,800 / 600 / 600 episodes, each on its own Track. Looks are
+  chosen at read time, so one recording gives the whole Tracks × Looks table.
+- **Closed loop:** gates on 120 held-out Tracks. A Pace ratio (≥ 0.85 of the clean Expert's
+  progress) replaces the laps gate.
+- **Check:** the spec's hand-off certificate. The clean Expert passes, each Saboteur fails exactly
+  its gate, Observations match between dataset and closed loop, v1 results reproduce, and no
+  learned Driver can see the State.
+- **Next:** retrain encoders and WAMs on world v2 and compare them with the fixed-Track results
+  (a separate map).
+
 ## Budget and environment
 - Steps 1 to 4: about a weekend.
 - Steps 6 to 9: the core work, a few hundred lines of PyTorch.
