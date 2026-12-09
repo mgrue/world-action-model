@@ -19,3 +19,8 @@ What do the follow-up encoder and WAM work rely on from world v2, and what chang
 Check: API signatures, the list of changed modules, and a statement of what the follow-up map can assume.
 
 ## Comments
+- From [04](04-car-and-scene-appearance.md) (decided):
+  - The renderer becomes `render(Track spec, Look spec, State)`.
+  - `wam.carcheck` renders the empty-Track background with the full Look and matches **lit** body / nose colours per pixel.
+  - The unreadable-share limit is 1 % on training Looks and 5 % on Look Probes; there are no position thresholds on `wedge_nose`.
+  - Probes split into Look Probes and geometry Probes.
