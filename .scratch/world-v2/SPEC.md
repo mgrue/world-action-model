@@ -758,7 +758,7 @@ class WindowSampler(_Base):                          # unchanged behaviour over 
 
 - **Valid t:** `FrameSampler` uses ticks 0…T. `ClipSampler` needs all `t + offset` in [0, T]. `WindowSampler` uses the Window index.
 - **`ClipSampler`** replaces the prototype `PairSampler`: `offsets=(0, 6)` is the IDM pair.
-- **IDM target:** the mean executed steer over ticks [t, t + gap), standardised with `idm_stats` over the train split. These are the prototype `PairSampler` statistics (`step10a-jepa/prototypes/jepa_proto.py`). There is no Direction normalisation: the Frames show the Direction. An Encoder that uses it stores (μ, σ) in its card.
+- **IDM target:** the mean executed steer over ticks [t, t + gap), standardised with `idm_stats` over the train split. These are the prototype `PairSampler` statistics (`.scratch/step10a-jepa/prototypes/jepa_proto.py`). There is no Direction normalisation: the Frames show the Direction. An Encoder that uses it stores (μ, σ) in its card.
 - **Car mask** = `carcheck.car_region(frame, base)`, where `base` is the **lit** 64 × 64 empty-Track base Frame from the same cache: the pixels that differ from it, grown by 1 pixel in all 8 directions ([04](issues/04-car-and-scene-appearance.md)'s rule).
 
 ---
