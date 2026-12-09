@@ -3,7 +3,7 @@ import time
 
 import numpy as np
 
-from toycar import RenderParams, State, render
+from toycar import V1_LOOK, RenderParams, State, Track, render
 from toycar.track import KERB_M, ROAD_HALF_WIDTH_M
 
 
@@ -118,3 +118,124 @@ def test_render_v1_golden(track):
         rp = RenderParams(**{f: tuple(int(c) for c in colours[j]) for j, f in enumerate(COLOUR_FIELDS)})
         for k, s in enumerate(states):
             assert np.array_equal(render(s, track, rp), frames[k]), f"{name}, state {k}"
+
+
+# -- world v2 Looks (SPEC §3.4) ---------------------------------------------------------------
+
+
+def _golden_looks(k: int):
+    import json
+    from pathlib import Path
+
+    from toycar import LookSpec, TrackSpec
+
+    g = [json.loads(line) for line in (Path(__file__).parent / "golden" / "look_specs.jsonl").open()][k]
+    track = Track(TrackSpec.from_json(g["track"]))
+    looks = [LookSpec.from_json({**d, "sampler": "look-1"}) for name, d in g["looks"].items() if name != "heldout"]
+    return track, looks
+
+
+def _uncached_render(state, track, look, resolution):
+    """Reference: the full uint8 sub-pixel background (general path, never the flat shortcut), the car
+    over the whole grid, 4 × 4 block mean, lighting (SPEC §3.4 steps 1–5)."""
+    from toycar import CAR_LENGTH, CAR_WIDTH
+    from toycar.render import _subpixels
+
+    ss, n = 4, resolution * 4
+    sub = _subpixels(track.spec, look, n).astype(np.float64)
+    c = (np.arange(n) + 0.5) * 40.0 / n
+    px, py = np.meshgrid(c, c)
+    length, width = CAR_LENGTH * look.car_len, CAR_WIDTH * look.car_wid
+    fx, fy = math.cos(state.theta), math.sin(state.theta)
+    fwd = (px - state.x) * fx + (py - state.y) * fy
+    lat = -(px - state.x) * fy + (py - state.y) * fx
+    car = (np.abs(fwd) < length / 2) & (np.abs(lat) < width / 2)
+    nl = look.nose_frac * length
+    nose = car & (fwd > length / 2 - nl)
+    if look.nose_shape == "wedge":
+        nose &= np.abs(lat) < (width / 2) * (length / 2 - fwd) / nl
+        car &= (fwd < length / 2 - nl) | nose
+    sub[car] = look.body
+    sub[nose] = look.nose
+    mean = sub.reshape(resolution, ss, resolution, ss, 3).mean(axis=(1, 3))
+    u = (np.arange(resolution) + 0.5) / resolution - 0.5
+    gu, gw = np.meshgrid(u, u)
+    grad = look.grad_levels * 2 * (gu * math.cos(look.grad_dir) + gw * math.sin(look.grad_dir))
+    out = mean * look.brightness * np.array(look.wb) + grad[..., None]
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
+def test_cached_equals_uncached():
+    """Every Look kind (flat fast path, textures, Probes incl. wedge and decor) at 64 and 32 px."""
+    rng = np.random.default_rng(7)
+    for k in (0, 1, 2, 19):
+        track, looks = _golden_looks(k)
+        for look in looks:
+            for res in (64, 32):
+                for _ in range(3):
+                    route = track.route(("outer", "inner")[rng.integers(2)])
+                    x, y, th = route.pose_at(float(rng.uniform(0, track.length_m)))
+                    s = State(x + rng.uniform(-2, 2), y + rng.uniform(-2, 2), th + rng.uniform(-3, 3), 0.0)
+                    assert np.array_equal(render(s, track, look, res), _uncached_render(s, track, look, res)), (
+                        k, look.probe, res, s)
+        edge = State(39.5, 0.4, 0.7, 0.0)  # partly outside the frame
+        assert np.array_equal(render(edge, track, looks[0]), _uncached_render(edge, track, looks[0], 64))
+
+
+def test_background_uint8_definition():
+    from toycar import background
+    from toycar.render import _block_mean, _subpixels
+
+    track, looks = _golden_looks(1)
+    for look in looks + [V1_LOOK]:
+        bg = background(track, look)
+        assert bg.sub.dtype == np.uint8 and bg.sub.shape == (256, 256, 3) and not bg.sub.flags.writeable
+        assert np.array_equal(bg.sub, _subpixels(track.spec, look, 256))  # flat shortcut = definition
+        assert np.array_equal(bg.base, bg.light(_block_mean(bg.sub, 4)))
+        assert np.array_equal(bg.base, render(_far_state(), track, look))
+        assert background(track, look) is bg  # cached
+
+
+def test_wedge_nose_drops_front_body_corners(track):
+    from dataclasses import replace
+
+    from toycar import CAR_LENGTH, CAR_WIDTH, background
+
+    rect = replace(V1_LOOK, nose_frac=0.45)
+    wedge = replace(rect, nose_shape="wedge")
+    res, (x, y, th) = 256, track.outer.pose_at(60.0)  # 0.156 m pixels
+    s = State(x, y, th, 0.0)
+    bg = background(track, rect, res).base
+    fx, fy, rx, ry = math.cos(th), math.sin(th), -math.sin(th), math.cos(th)
+
+    def px(frame, fwd, lat):
+        wx, wy = x + fwd * fx + lat * rx, y + fwd * fy + lat * ry
+        i, j = int(wy / 40 * res), int(wx / 40 * res)
+        return tuple(int(v) for v in frame[i, j]), tuple(int(v) for v in bg[i, j])
+
+    fr, fw = render(s, track, rect, res), render(s, track, wedge, res)
+    hl, hw = CAR_LENGTH / 2, CAR_WIDTH / 2
+    for side in (1, -1):
+        corner = (hl - 0.2, side * (hw - 0.2))
+        assert px(fr, *corner)[0] == V1_LOOK.nose  # rect: the front corner is nose
+        got, under = px(fw, *corner)
+        assert got == under  # wedge: the corner is background
+        assert px(fw, -hl + 0.3, side * (hw - 0.2))[0] == V1_LOOK.body  # rear corners stay body
+    assert px(fw, hl - 0.8, 0.0)[0] == V1_LOOK.nose  # the wedge's middle is nose
+    assert px(fw, 0.0, 0.0)[0] == V1_LOOK.body
+
+
+def test_render_speed_cached_v2_look():
+    """≥ 10,000 Frames/s on one core with a cached background (SPEC §14); best of 3."""
+    track, looks = _golden_looks(3)
+    look = looks[0]
+    x, y, th = track.outer.pose_at(30.0)
+    render(State(x, y, th, 0.0), track, look)
+    best = math.inf
+    for _ in range(3):
+        n = 2000
+        t0 = time.perf_counter()
+        for k in range(n):
+            render(State(x + k * 1e-4, y, th, 0.0), track, look)
+        best = min(best, (time.perf_counter() - t0) / n)
+    assert best < 1e-4, f"{1 / best:.0f} Frames/s"
