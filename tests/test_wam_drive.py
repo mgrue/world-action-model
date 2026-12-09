@@ -180,9 +180,9 @@ def test_conditions(monkeypatch):
     assert env.render_params == PROBES["brown_grass"].apply(jit)
     assert env.render_params.grass == (120, 100, 50) and env.render_params.road == jit.road
     env, _, _ = D.reset_env(replace(sp, condition="none"))
-    assert env.render_params == jit and env.track.params.bulge_m == 6.0
+    assert env.render_params == jit and env.track.spec.name == "v1"
     env, _, _ = D.reset_env(replace(sp, condition="wide_fork"))
-    assert env.track.params.bulge_m == 7.0
+    assert env.track.spec.name == "wide_fork" and env.track.spec.bulge_m == 7.0
     with pytest.raises(ValueError):
         D.reset_env(replace(sp, condition="rain"))
 

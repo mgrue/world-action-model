@@ -4,6 +4,7 @@ import time
 import numpy as np
 
 from toycar import RenderParams, State, render
+from toycar.track import KERB_M, ROAD_HALF_WIDTH_M
 
 
 def _far_state():
@@ -68,10 +69,10 @@ def _reference_render(state, track, p, resolution):
     c = (np.arange(n, dtype=np.float64) + 0.5) * (40.0 / n)
     px, py = np.meshgrid(c, c)
     d = track.distance_grid(px, py)
-    hw = track.params.road_half_width_m
+    hw = ROAD_HALF_WIDTH_M
     sub = np.empty((n, n, 3), dtype=np.float64)
     sub[...] = p.grass
-    sub[d < hw + track.params.kerb_width_m] = p.kerb
+    sub[d < hw + KERB_M] = p.kerb
     sub[d < hw] = p.road
     fx, fy = math.cos(state.theta), math.sin(state.theta)
     fwd = (px - state.x) * fx + (py - state.y) * fy
