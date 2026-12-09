@@ -2,7 +2,7 @@
 
 Labels: wayfinder:task
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 01-track-relative-readout-on-v1-encoders.md, 02-research-random-tracks-and-appearance.md, 03-random-track-family.md, 04-car-and-scene-appearance.md, 05-expert-on-random-tracks.md, 06-what-the-model-observes.md, 07-track-relative-labels-and-readout.md, 08-dataset-v2.md, 09-interface-contract.md
 Parent: ../MAP.md
 
