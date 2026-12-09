@@ -1,0 +1,61 @@
+{
+  "episodes": 180,
+  "workers": 8,
+  "wall_s": 7.4,
+  "wall_per_episode_s": 0.041,
+  "cpu_per_episode_s": {
+    "track_s": 0.1544,
+    "looks_s": 0.0038,
+    "expert_s": 0.0777,
+    "bg_s": 0.0416,
+    "hash_s": 0.0309
+  },
+  "cpu_per_episode_p95_s": {
+    "track_s": 0.4142,
+    "looks_s": 0.0102,
+    "expert_s": 0.1088,
+    "bg_s": 0.0684,
+    "hash_s": 0.046
+  },
+  "track_attempts_mean_p95_max": [
+    648.9,
+    1756.6999999999994,
+    3326
+  ],
+  "start_redraws": 0,
+  "bytes_per_episode": {
+    "npz": 16924,
+    "jsonl": 8105
+  },
+  "full_6000": {
+    "cpu_h": 0.51,
+    "wall_min_at_workers": 4.1,
+    "size_MB": 150.2,
+    "bg_cache_train_GB": 3.77,
+    "bg_cache_train_GB_uint8_unlit": 0.94
+  },
+  "reader_one_core": {
+    "background_ms": 29.1,
+    "frames_per_s_cached_bg": 14832,
+    "displaced_frame_plus_labels_per_s": 6400,
+    "labels_ms": 0.042
+  },
+  "labels_recorded_val_ep": {
+    "lateral_abs_p95_m": 0.143,
+    "rel_heading_abs_p95_deg": 2.55
+  },
+  "sizes": {
+    "train": {
+      "npz": 1015420,
+      "jsonl": 484987
+    },
+    "val": {
+      "npz": 1015420,
+      "jsonl": 488740
+    },
+    "test": {
+      "npz": 1015420,
+      "jsonl": 485137
+    }
+  }
+}

@@ -59,7 +59,7 @@ The stored values that fully define a Look, including the Probe applied, if any.
 The integer the Look sampler turns into a Look spec, together with the sampler version; it also seeds the texture noise. Independent of the Track seed, so any Look can sit on any Track.
 
 **Held-out Look**:
-A Look with exactly one Look Probe applied; never in training.
+A Look with exactly one Look Probe applied; never in training. In world v2 each episode's held-out Look is its own training Look with one Probe's knob redrawn, so the two differ only in that knob.
 
 ## Car and control
 
@@ -131,7 +131,7 @@ _Avoid_: safe start, valid start (a valid start is only one that is not already 
 ## Dataset
 
 **Split**:
-One of the disjoint episode sets `train`, `val`, `test`, each recorded from its own seed block. Episodes are assigned to Splits whole; windows of one episode never appear in two Splits.
+One of the disjoint episode sets `train`, `val`, `test`, each recorded from its own seed block. Episodes are assigned to Splits whole; windows of one episode never appear in two Splits. In world v2 each episode has its own Track, so `val` and `test` are on held-out Tracks; Looks are chosen when Frames are rendered, not by Split.
 _Avoid_: fold, partition
 
 **Window**:
@@ -230,6 +230,10 @@ _Avoid_: padding, warm-up
 **Track-relative labels**:
 The car's pose relative to the road, measured from the nearest Route in the episode's Direction of travel: **lateral offset** (m, + = right of travel), **relative heading** (θ minus the travel tangent, in (−180°, 180°]), branch, and **curvature ahead** (mean signed curvature over the next 10 m, + = turning right). Privileged; the world v2 Pose readout reads them instead of absolute x, y, heading.
 _Avoid_: lane offset, cross-track error (when meaning these labels), absolute pose (that is x, y, θ)
+
+**Displaced Frame**:
+A Frame of a recorded Tick with the car moved sideways off the road's centreline and turned (up to ±2 m, ±30°), seeded per Tick, with Track-relative labels taken at the moved pose. The Pose readout's Frames, because the Expert barely leaves the line. Rendered on demand; never a model training Frame.
+_Avoid_: perturbed Frame (Perturbed is an Action flag), augmented Frame
 
 **Outward offset**:
 In the closed loop, the lateral offset on an arc signed toward the outside of the curve (+ = drifting outward, − = cutting the corner).
