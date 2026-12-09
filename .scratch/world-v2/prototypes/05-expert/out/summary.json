@@ -1,0 +1,216 @@
+{
+ "noisy": {
+  "episodes": 15372,
+  "tracks": 854,
+  "crashes": 48,
+  "wrong_branch": 0,
+  "scored_passages": 53307,
+  "redraws": 0,
+  "laps_mean": 2.999934946656258,
+  "safety_eps": 0
+ },
+ "clean": {
+  "episodes": 5124,
+  "tracks": 854,
+  "crashes": 0,
+  "wrong_branch": 0,
+  "scored_passages": 17315,
+  "redraws": 0,
+  "laps_mean": 3.010538641686183,
+  "safety_eps": 0
+ },
+ "checked_noisy": {
+  "episodes": 30744,
+  "tracks": 854,
+  "crashes": 0,
+  "wrong_branch": 0,
+  "scored_passages": 103186,
+  "redraws": 48,
+  "laps_mean": 3.007741347905282,
+  "safety_eps": 0
+ },
+ "checked_v1_noisy": {
+  "episodes": 6000,
+  "tracks": 1,
+  "crashes": 0,
+  "wrong_branch": 0,
+  "scored_passages": 22454,
+  "redraws": 0,
+  "laps_mean": 4.0,
+  "safety_eps": 0
+ },
+ "checked_v1_clean": {
+  "episodes": 6000,
+  "tracks": 1,
+  "crashes": 0,
+  "wrong_branch": 0,
+  "scored_passages": 22465,
+  "redraws": 0,
+  "laps_mean": 4.0,
+  "safety_eps": 0
+ },
+ "family_speed": {
+  "avg_speed_p5_p50_p95": [
+   5.6,
+   5.87,
+   6.12
+  ],
+  "lap_s_p5_p50_p95": [
+   15.5,
+   16.8,
+   17.9
+  ],
+  "passages_per_60s_mean": 3.38
+ },
+ "v1_speed": {
+  "avg_speed": 6.05,
+  "lap_s": 14.6,
+  "passages_per_60s_mean": 3.99
+ },
+ "noisy_crashes": [
+  [
+   44087,
+   0,
+   "cw",
+   2
+  ],
+  [
+   56454,
+   0,
+   "cw",
+   2
+  ],
+  [
+   92596,
+   0,
+   "cw",
+   2
+  ],
+  [
+   145722,
+   0,
+   "cw",
+   2
+  ],
+  [
+   147703,
+   0,
+   "cw",
+   2
+  ],
+  [
+   161446,
+   0,
+   "cw",
+   2
+  ],
+  [
+   189691,
+   0,
+   "cw",
+   2
+  ],
+  [
+   196554,
+   0,
+   "cw",
+   2
+  ],
+  [
+   231667,
+   0,
+   "cw",
+   2
+  ],
+  [
+   256375,
+   0,
+   "cw",
+   2
+  ],
+  [
+   294254,
+   0,
+   "cw",
+   2
+  ],
+  [
+   373430,
+   0,
+   "cw",
+   2
+  ],
+  [
+   399135,
+   0,
+   "cw",
+   2
+  ],
+  [
+   439602,
+   0,
+   "cw",
+   2
+  ],
+  [
+   443285,
+   0,
+   "cw",
+   2
+  ],
+  [
+   453022,
+   0,
+   "cw",
+   2
+  ]
+ ],
+ "sweep_family": {
+  "inside/heading_in": [
+   58,
+   219462
+  ],
+  "inside/heading_out": [
+   0,
+   219462
+  ],
+  "outside/heading_in": [
+   6456,
+   69065
+  ],
+  "outside/heading_out": [
+   18072,
+   69065
+  ]
+ },
+ "sweep_family_crash_tick_max": 14,
+ "sweep_v1": {
+  "inside/heading_in": [
+   0,
+   180
+  ],
+  "inside/heading_out": [
+   0,
+   180
+  ],
+  "outside/heading_in": [
+   8,
+   73
+  ],
+  "outside/heading_out": [
+   24,
+   73
+  ]
+ },
+ "sweep_v1_crash_tick_max": 7,
+ "sweep_family_crash_rate_by_R": {
+  "4.5": 0.0561,
+  "5.0": 0.0436,
+  "5.5": 0.026,
+  "6.0": 0.0176
+ },
+ "starts_random_short": {
+  "episodes": 102480,
+  "crashes": 0
+ }
+}

@@ -124,6 +124,10 @@ _Avoid_: oracle, teacher, autopilot
 A short triangular steering perturbation the Expert adds to the executed Action (never to the label) so the data shows recoveries.
 _Avoid_: noise (when meaning one perturbation event), jitter
 
+**Recoverable start**:
+A start pose from which the Expert's feasibility rollout (clean control law, 3 s, no Crash, within 2.5 m of the Route) succeeds on at least one Route. World v2 redraws any other start from the same seeded stream, both when recording and in closed-loop evaluation; every v1 start on seeds 0–999 already is one.
+_Avoid_: safe start, valid start (a valid start is only one that is not already a Crash)
+
 ## Dataset
 
 **Split**:

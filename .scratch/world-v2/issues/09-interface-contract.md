@@ -24,3 +24,4 @@ Check: API signatures, the list of changed modules, and a statement of what the 
   - `wam.carcheck` renders the empty-Track background with the full Look and matches **lit** body / nose colours per pixel.
   - The unreadable-share limit is 1 % on training Looks and 5 % on Look Probes; there are no position thresholds on `wedge_nose`.
   - Probes split into Look Probes and geometry Probes.
+- From [05](05-expert-on-random-tracks.md) (decided): closed-loop evaluation episodes start from **recoverable starts** (the same rule as recording), so no model is scored on a start the Expert itself can't survive. The start sampler is part of the contract: a pure function of (Track spec, seed, StartSpec).
