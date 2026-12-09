@@ -48,6 +48,19 @@ _Avoid_: pixels (for world positions)
 One rendered 64×64 RGB image of the whole Track from the fixed overhead camera.
 _Avoid_: screenshot, observation (when meaning the image alone)
 
+**Look**:
+How one episode appears, apart from its Track geometry: grass, road, kerb, car body and nose colours, lighting, grass and road texture, and the drawn car shape. Static over the episode. v1 had a fixed Look with per-episode colour jitter; world v2 draws a wide Look per episode. The drawn car shape never changes the physical car.
+_Avoid_: render params, skin, theme, colour jitter (v1 only)
+
+**Look spec**:
+The stored values that fully define a Look, including the Probe applied, if any. Episodes store it; readers never resample.
+
+**Look seed**:
+The integer the Look sampler turns into a Look spec, together with the sampler version; it also seeds the texture noise. Independent of the Track seed, so any Look can sit on any Track.
+
+**Held-out Look**:
+A Look with exactly one Look Probe applied; never in training.
+
 ## Car and control
 
 **State**:
@@ -122,7 +135,7 @@ One training example cut from an episode at tick t: the observed Frame and State
 _Avoid_: sample, clip, chunk (chunk = the predicted action sequence)
 
 **Probe**:
-A named world change reserved for Step 10 generalisation tests (a colour or track-shape change outside the training jitter); never used in training data.
+A named world change outside the training distribution, reserved for generalisation tests and never used in training data. A **Look Probe** changes one knob of a Look into a held-out range (in world v2: `cyan_car`, `magenta_grass`, `white_road`, `checker_grass`, `dim`, `bright`, `wedge_nose`, `decor`). A **geometry Probe** changes the Track (`wide_fork`). v1's colour Probes are in-distribution in world v2 and serve as regression checks.
 _Avoid_: variant, test set (a Probe is a world change, not a Split)
 
 ## Model
@@ -179,7 +192,7 @@ A deliberately broken driver (the clean Expert with one defect) used to prove a 
 _Avoid_: baseline, negative control (when meaning these drivers)
 
 **Stress condition**:
-One report-only change to the gate-style episode used by the robustness report: a colour Probe, the `wide_fork` Track, an off-distribution start (`offset_start`), or Pushes. `none` is the unstressed baseline on the same seeds.
+One report-only change to the gate-style episode used by the robustness report: a Look Probe, the `wide_fork` Track, an off-distribution start (`offset_start`), or Pushes. `none` is the unstressed baseline on the same seeds.
 _Avoid_: test case, scenario
 
 **Push**:
@@ -211,6 +224,6 @@ The Frames rendered for Ticks before 0, so every Tick has a full Observation: th
 _Avoid_: padding, warm-up
 
 **Privileged**:
-Known to the simulator but never a model input: State, Track parameters, track-relative labels, Station, Branch, Planned branch, Direction, look parameters. Used for labels, readouts and evaluation, and by the Expert and Saboteurs, which stay privileged Drivers.
+Known to the simulator but never a model input: State, Track parameters, track-relative labels, Station, Branch, Planned branch, Direction, the Look spec. Used for labels, readouts and evaluation, and by the Expert and Saboteurs, which stay privileged Drivers.
 _Avoid_: ground truth (when meaning the input boundary)
 
