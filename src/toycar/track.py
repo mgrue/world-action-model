@@ -1,5 +1,6 @@
 """Track geometry: two closed Routes made of exact line and arc primitives (SPEC §2–3), the Track
-spec that defines a Track, and the random Track generator `ff-1` (world v2 SPEC §2)."""
+spec that defines a Track, the random Track generator `ff-1` (world v2 SPEC §2) and the
+Track-relative labels (world v2 SPEC §6)."""
 
 from __future__ import annotations
 
@@ -10,13 +11,14 @@ from dataclasses import dataclass
 import numpy as np
 
 from .physics import CAR_LENGTH, CAR_WIDTH, R_MIN, wrap
-from .state import Branch, State
+from .state import Branch, Direction, State
 
 WORLD_M = 40.0
 ROAD_HALF_WIDTH_M = 2.5
 KERB_M = 0.3
 REACH_M = ROAD_HALF_WIDTH_M + KERB_M  # a car corner further than this from the centre line is a Crash
 _TWO_PI = 2.0 * math.pi
+TIE_M = 1e-9  # Route distances closer than this are a tie (→ outer)
 
 
 @dataclass(frozen=True)
@@ -250,14 +252,21 @@ class Track:
             return self.inner
         raise ValueError(f"unknown route {name!r}")
 
-    def locate(self, x: float, y: float) -> tuple[float, Branch | None]:
+    def nearest(self, x: float, y: float) -> tuple[Branch, Projection]:
+        """The nearest Route and the projection onto it. Ties (within TIE_M) go to the outer Route:
+        off the Fork section both Routes are the same road, and their distances differ only by
+        rounding, so without the tolerance the choice there would be a float coin flip."""
         po = self.outer.project(x, y)
         pi = self.inner.project(x, y)
-        name: Branch
-        proj, name = (po, "outer") if po.distance_m <= pi.distance_m else (pi, "inner")
+        return ("outer", po) if po.distance_m <= pi.distance_m + TIE_M else ("inner", pi)
+
+    def in_fork(self, station_m: float) -> bool:
+        return self.fork_station_m <= station_m < self.merge_station_m
+
+    def locate(self, x: float, y: float) -> tuple[float, Branch | None]:
+        name, proj = self.nearest(x, y)
         s = proj.station_m
-        in_fork = self.fork_station_m <= s < self.merge_station_m
-        return s, (name if in_fork else None)
+        return s, (name if self.in_fork(s) else None)
 
     def distance_to_centerline(self, x: float, y: float) -> float:
         return min(self.outer.project(x, y).distance_m, self.inner.project(x, y).distance_m)
@@ -283,6 +292,71 @@ class Track:
 # -- named Track specs (world v2 SPEC §2.1) ---------------------------------------------------
 V1_TRACK = TrackParams().spec(name="v1")
 WIDE_FORK = TrackParams(bulge_m=7.0).spec(name="wide_fork")
+
+
+# -- Track-relative labels (world v2 SPEC §6) ------------------------------------------------
+BRANCH_ID: dict[Branch | None, int] = {"outer": 0, "inner": 1, None: -1}
+CURVATURE_AHEAD_M = 10.0  # curvature ahead averages the nearest Route over this distance
+_AHEAD_OFFSETS = tuple(float(k) for k in range(int(CURVATURE_AHEAD_M) + 1))  # 0, 1, …, 10 m
+
+
+@dataclass(frozen=True)
+class RelLabels:
+    """The car's pose relative to the road, from the nearest Route, in the episode's Direction."""
+
+    lateral_m: float  # + = right of travel
+    rel_heading: float  # rad, θ − travel tangent, wrapped to (−π, π]
+    branch: int  # 0 outer, 1 inner, −1 shared (BRANCH_ID)
+    curvature_ahead: float  # 1/m, + = turning right of travel
+    station_m: float  # Station of the projection; bookkeeping, not a readout label
+
+
+def _direction_sign(direction: Direction) -> float:
+    if direction == "cw":
+        return 1.0
+    if direction == "ccw":
+        return -1.0
+    raise ValueError(f"unknown direction {direction!r}")
+
+
+def relative_labels(track: Track, x: float, y: float, theta: float, direction: Direction) -> RelLabels:
+    """Track-relative labels of the pose (x, y, θ) (world v2 SPEC §6). Pure and Privileged.
+
+    Travel is the episode Direction, not the car's nose: a turned-round car shows ≈ ±π. Station grows
+    along the cw tangent, so for ccw travel lateral and curvature flip sign and the tangent turns by π.
+    """
+    sgn = _direction_sign(direction)
+    name, proj = track.nearest(x, y)
+    route = track.route(name)
+    s = proj.station_m
+    _, _, tangent = route.pose_at(s)
+    travel = tangent if sgn > 0 else tangent + math.pi
+    curv = math.fsum(route.curvature_at(s + sgn * d) for d in _AHEAD_OFFSETS) / len(_AHEAD_OFFSETS)
+    return RelLabels(
+        lateral_m=sgn * proj.lateral_m,
+        rel_heading=wrap(theta - travel),
+        branch=BRANCH_ID[name if track.in_fork(s) else None],
+        curvature_ahead=sgn * curv,
+        station_m=s,
+    )
+
+
+def relative_labels_batch(track: Track, states: np.ndarray, direction: Direction) -> dict[str, np.ndarray]:
+    """relative_labels over rows of (x, y, θ, …) (shape (n, ≥ 3), e.g. (n, 4) raw States).
+
+    Returns float64 arrays `lateral_m`, `rel_heading`, `curvature_ahead`, `station_m` and an int8 `branch`.
+    """
+    states = np.asarray(states, dtype=np.float64)
+    if states.ndim != 2 or states.shape[1] < 3:
+        raise ValueError(f"states must have shape (n, >= 3), got {states.shape}")
+    rows = [relative_labels(track, float(x), float(y), float(th), direction) for x, y, th in states[:, :3]]
+    return {
+        "lateral_m": np.array([r.lateral_m for r in rows], dtype=np.float64),
+        "rel_heading": np.array([r.rel_heading for r in rows], dtype=np.float64),
+        "branch": np.array([r.branch for r in rows], dtype=np.int8),
+        "curvature_ahead": np.array([r.curvature_ahead for r in rows], dtype=np.float64),
+        "station_m": np.array([r.station_m for r in rows], dtype=np.float64),
+    }
 
 
 # -- the random Track generator ff-1 (world v2 SPEC §2.3) --------------------------------------
