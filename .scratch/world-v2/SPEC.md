@@ -416,6 +416,7 @@ class Observer:                          # one per episode
     def observation(self) -> Observation # B = 1
 ```
 
+- (slice 5) `Observer(resolution=64)`. `reset` accepts a v1 `RenderParams` as the Look (rendered as its lifted Look, like `render`) and rejects an unknown Instruction. `Observation.stack(list)` concatenates along the batch axis. `HISTORY` = 7 is the ring-buffer depth. `pre_history` raises for k < 1. `speed_reading` returns an `np.float32` for scalar inputs, broadcasts `v` against `tick`, and raises for Ticks < 0.
 - **No last Action and no yaw rate.** (x, y, θ, v) is the whole physical state; there's no actuator state. So yaw rate is redundant, and the last Action adds only the copycat shortcut. Either may return as a model-work ablation, not in the Observation.
 - Speed comes from a wheel-speed sensor, not from Frames. Frame differencing at 0.625 m/px is too coarse: ≈ 4.7 / 1.2 / 0.6 m/s p95 error at a 1 / 4 / 8-Tick gap.
 
