@@ -7,6 +7,7 @@ from __future__ import annotations
 import bisect
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -245,6 +246,11 @@ class Track:
     def default(cls) -> Track:
         return cls(V1_TRACK)
 
+    @staticmethod
+    def of(spec: TrackSpec) -> Track:
+        """The shared, read-only Track for `spec`, from a spec-keyed cache (world v2 SPEC §4.1)."""
+        return _track_of(spec)
+
     def route(self, name: Branch) -> Route:
         if name == "outer":
             return self.outer
@@ -287,6 +293,14 @@ class Track:
 
     def is_crash(self, state: State) -> bool:
         return any(self.distance_to_centerline(cx, cy) > REACH_M for cx, cy in self.car_corners(state))
+
+
+TRACK_CACHE = 64
+
+
+@lru_cache(maxsize=TRACK_CACHE)
+def _track_of(spec: TrackSpec) -> Track:
+    return Track(spec)
 
 
 # -- named Track specs (world v2 SPEC §2.1) ---------------------------------------------------

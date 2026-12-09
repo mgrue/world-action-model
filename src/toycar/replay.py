@@ -88,14 +88,14 @@ def env_from_meta(meta: dict) -> tuple[CarEnv, StartSpec, RenderParams]:
         track = Track(TrackParams(**_tuples(meta["track_params"])))
     params = RenderParams(**_tuples(meta["render_params"]))
     start = StartSpec(**meta["start"])
-    return CarEnv(track=track, render_params=params, max_steps=10**9), start, params
+    return CarEnv(track=track, look=params, max_steps=10**9), start, params
 
 
 def verify(path: str | Path) -> tuple[bool, str]:
     """Replay a recording headlessly and compare States (exact) and frame hashes."""
     meta, actions, states, hashes = load(path)
     env, start, params = env_from_meta(meta)
-    state, _ = env.reset(meta["seed"], start, params)
+    state, _ = env.reset(meta["seed"], start, look=params)
 
     def check(k: int, s: State) -> str | None:
         got = state_row(s)
@@ -123,7 +123,7 @@ def frames(path: str | Path):
     """Yield the replayed 64×64 frames (reset frame first)."""
     meta, actions, _, _ = load(path)
     env, start, params = env_from_meta(meta)
-    env.reset(meta["seed"], start, params)
+    env.reset(meta["seed"], start, look=params)
     yield env.render()
     for action in actions:
         env.step(action)

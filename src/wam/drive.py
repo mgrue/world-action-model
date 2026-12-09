@@ -70,7 +70,7 @@ def reset_env(spec: EpisodeSpec, max_steps: int = MAX_STEPS) -> tuple[CarEnv, St
     rp = condition_render_params(spec)
     base = start_spec(spec.instruction, spec.direction)
     if spec.condition != "offset_start":
-        state, info = env.reset(spec.seed, base, render_params=rp)
+        state, info = env.reset(spec.seed, base, look=rp)
         return env, state, info
     rng = np.random.default_rng([spec.seed, 5])
     for _ in range(OFFSET_TRIES):
@@ -82,7 +82,7 @@ def reset_env(spec: EpisodeSpec, max_steps: int = MAX_STEPS) -> tuple[CarEnv, St
         sp = StartSpec(direction=spec.direction, route=route, station_m=station, lateral_m=lateral,
                        heading_offset=heading, speed=speed)
         try:
-            state, info = env.reset(spec.seed, sp, render_params=rp)
+            state, info = env.reset(spec.seed, sp, look=rp)
         except ValueError:
             continue
         return env, state, info

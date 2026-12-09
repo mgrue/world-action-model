@@ -1,37 +1,42 @@
-"""Stateful episode wrapper: start poses, progress/lap bookkeeping, termination (SPEC §6)."""
+"""Stateful episode wrapper: start poses, progress/lap bookkeeping, termination (SPEC §6), and
+Recoverable starts (world v2 SPEC §4.1)."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import cast
 
 import numpy as np
 
+from .look import LookSpec, RenderParams
 from .physics import step_state, wrap
-from .render import RenderParams, render
+from .render import render
 from .state import Branch, Direction, Info, StartSpec, State, StepResult, Termination
-from .track import Track
+from .track import Track, TrackSpec
 
 WRONG_WAY_M = 5.0
-MAX_RESET_ATTEMPTS = 1000
+MAX_RESET_ATTEMPTS = 1000  # start draws per reset, Crash and `accept` redraws together
+
+Look = LookSpec | RenderParams
+Accept = Callable[[State, Direction], bool]
 
 
 class CarEnv:
     def __init__(
         self,
         track: Track | None = None,
-        render_params: RenderParams | None = None,
+        look: Look | None = None,
         max_steps: int = 900,
         resolution: int = 64,
     ) -> None:
         self._track = track if track is not None else Track.default()
-        self._default_params = render_params if render_params is not None else RenderParams()
-        self._params = self._default_params
+        self._look: Look = look if look is not None else RenderParams()
         self.max_steps = max_steps
         self.resolution = resolution
         self._state: State | None = None
         self._ended = True
+        self.start_redraws = 0  # draws rejected by `accept` in the last reset (Crash redraws not counted)
 
     # -- properties -------------------------------------------------------------------------
     @property
@@ -45,8 +50,14 @@ class CarEnv:
         return self._track
 
     @property
-    def render_params(self) -> RenderParams:
-        return self._params
+    def look(self) -> Look:
+        """The Look as given (a v1 `RenderParams` is lifted only when rendering)."""
+        return self._look
+
+    @property
+    def render_params(self) -> Look:
+        """v1 name of `look`."""
+        return self._look
 
     # -- episode ----------------------------------------------------------------------------
     def _sample_start(self, rng: np.random.Generator, start: StartSpec) -> tuple[State, Direction]:
@@ -78,20 +89,39 @@ class CarEnv:
         return State(x, y, theta, speed), direction
 
     def reset(
-        self, seed: int, start: StartSpec | None = None, render_params: RenderParams | None = None
+        self,
+        seed: int,
+        start: StartSpec | None = None,
+        *,
+        track_spec: TrackSpec | None = None,
+        look: Look | None = None,
+        accept: Accept | None = None,
     ) -> tuple[State, Info]:
+        """Draw a start from `default_rng(seed)`; a draw that is a Crash or fails `accept` is redrawn from the
+        same stream. `track_spec` / `look` switch the Track / Look for this and later episodes; `None` keeps them."""
+        if track_spec is not None and track_spec != self._track.spec:
+            self._track = Track.of(track_spec)
+        if look is not None:
+            self._look = look
         rng = np.random.default_rng(seed)
         spec = start if start is not None else StartSpec()
+        redraws = 0
         for _ in range(MAX_RESET_ATTEMPTS):
             state, direction = self._sample_start(rng, spec)
-            if not self._track.is_crash(state):
-                break
+            if self._track.is_crash(state):
+                continue
+            if accept is not None and not accept(state, direction):
+                redraws += 1
+                continue
+            break
         else:
-            raise ValueError(f"no valid start pose after {MAX_RESET_ATTEMPTS} attempts for {spec}")
+            self.start_redraws = redraws
+            raise ValueError(f"no valid start pose after {MAX_RESET_ATTEMPTS} attempts for {spec} "
+                             f"({redraws} rejected by accept)")
 
+        self.start_redraws = redraws
         self._state = state
         self._direction: Direction = direction
-        self._params = render_params if render_params is not None else self._default_params
         self._steps = 0
         self._progress = 0.0
         self._max_progress = 0.0
@@ -168,4 +198,4 @@ class CarEnv:
         return StepResult(state, terminated, truncated, self._info())
 
     def render(self) -> np.ndarray:
-        return render(self.state, self._track, self._params, self.resolution)
+        return render(self.state, self._track, self._look, self.resolution)

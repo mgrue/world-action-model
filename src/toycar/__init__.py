@@ -39,7 +39,7 @@ __version__ = "0.1.0"
 
 __all__ = [
     "A_LAT_MAX", "ACCEL", "INSTRUCTIONS", "EpisodeScore", "Expert", "ExpertAction", "ExpertParams",
-    "Instruction", "score_episode", "summarize", "BRAKE", "CAR_LENGTH", "CAR_WIDTH", "DELTA_MAX", "DT", "R_MIN", "V_MAX",
+    "Instruction", "recoverable", "score_episode", "summarize", "BRAKE", "CAR_LENGTH", "CAR_WIDTH", "DELTA_MAX", "DT", "R_MIN", "V_MAX",
     "WHEELBASE", "Branch", "CarEnv", "Direction", "Info", "LookSpec", "Projection", "RelLabels", "RenderParams", "Route",
     "StartSpec", "State", "StepResult", "Termination", "Track", "TrackParams", "TrackReject", "TrackSpec",
     "TRACK_STRIDE", "V1_LOOK", "V1_TRACK", "WIDE_FORK", "background", "look_set", "sample_look", "draw_track", "generate", "relative_labels", "relative_labels_batch", "__version__",
@@ -48,7 +48,8 @@ __all__ = [
 
 
 _EXPERT_NAMES = frozenset(
-    ["INSTRUCTIONS", "EpisodeScore", "Expert", "ExpertAction", "ExpertParams", "Instruction", "score_episode", "summarize"]
+    ["INSTRUCTIONS", "EpisodeScore", "Expert", "ExpertAction", "ExpertParams", "Instruction", "recoverable",
+     "score_episode", "summarize"]
 )
 
 
