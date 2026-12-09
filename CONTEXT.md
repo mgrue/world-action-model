@@ -243,3 +243,23 @@ _Avoid_: drift (too vague)
 Known to the simulator but never a model input: State, Track parameters, track-relative labels, Station, Branch, Planned branch, Direction, the Look spec. Used for labels, readouts and evaluation, and by the Expert and Saboteurs, which stay privileged Drivers.
 _Avoid_: ground truth (when meaning the input boundary)
 
+
+**Pace ratio**:
+A closed-loop episode's Progress divided by the clean Expert's Progress on the same episode (same Track, Look, start and Instruction); the world v2 laps gate is its mean over the gate set (≥ 0.85). Replaces Fractional laps as the gate, which on random Tracks depends on Route length and corner tightness.
+_Avoid_: speed ratio, laps (when meaning the gate)
+
+**Encoder**:
+A frozen Checkpoint that turns a Frame into an 8×8 grid of C normalised channels (a Latent); the world action model and the Pose readout accept any Encoder. A VAE is one kind, and can also decode; others (e.g. inverse-dynamics) cannot.
+_Avoid_: compressor (only the VAE kind compresses), backbone
+
+**Fork reference**:
+One of the two steer curves (one per Branch) that a predicted Chunk is classified against to decide which Branch it commits to. In world v2 they are counterfactual: the clean Expert rolled out from the same State once committed to each Branch, so they fit each Track's Fork.
+_Avoid_: template, prototype curve
+
+**Clip**:
+Frames of one episode at a few fixed Tick offsets from a start Tick, with the executed Actions between them; the training sample of inverse-dynamics and temporal encoder objectives. A pair (offsets 0 and 6) is the shortest Clip.
+_Avoid_: pair (when more than two Frames), Window (that is the world action model's sample), sequence
+
+**Learned Driver**:
+A Driver that receives only the Observation, never State or Infos; every Policy is one. The Expert and the Saboteurs are privileged Drivers. A legacy Checkpoint that needs State input runs as a privileged Driver and is labelled so in reports.
+_Avoid_: model driver, policy (when meaning the Driver)
