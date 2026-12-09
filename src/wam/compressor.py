@@ -6,7 +6,9 @@
     uv run --group viz python -m wam.compressor show <run-dir | checkpoint-name> [--out contact.png]
     uv run python -m wam.compressor promote runs/vae/<run> --name vae-v1 [--force]
 
-Later Steps use `load(name)`, `Compressor.encode` / `decode` / `encode_windows`.
+Later Steps use `load(name)`, `Compressor.encode` / `decode` / `encode_windows`. In world v2 the
+Compressor is the `vae` kind of the Encoder protocol (`wam.encoder`, world v2 SPEC §8); on Dataset v2
+`eval` scores the 8 Look Probes and the v1 colour Probes, on v1 data the v1 colour Probes (Step 4).
 """
 
 from __future__ import annotations
@@ -30,9 +32,11 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from toycar import State
-from toycar.dataset import PROBES, open_dataset
+from toycar.dataset import open_dataset
+from toycar.look import LOOK_PROBES, V1_COLOUR_PROBES
 
 from . import carcheck as cc
+from .data import FrameSampler
 from .runs import (  # noqa: F401  (re-exported: Step 4 names stay importable from here)
     CHECKPOINTS,
     REPO,
@@ -54,7 +58,9 @@ Z = 16
 GRID = 8
 LATENT_SHAPE = (Z, GRID, GRID)
 LOGVAR_RANGE = (-30.0, 20.0)
-COLOUR_PROBES = [n for n, p in PROBES.items() if p.track_params is None]
+COLOUR_PROBES = list(V1_COLOUR_PROBES)  # Step 4's Probes; on v1 data the only ones
+V2_PROBES = [*LOOK_PROBES, *V1_COLOUR_PROBES]  # on Dataset v2
+KIND = "vae"
 NOISE_STD = 0.1  # noisy-latent check, normalised units
 NOISE_SEED = 7
 WARMUP = 200
@@ -175,7 +181,12 @@ def to_u8(x: Tensor) -> Tensor:
 
 # -- the frozen compressor (SPEC §7, §8) ----------------------------------------------------
 class Compressor:
-    """A frozen VAE with its latent normalisation. Encodes to normalised mean Latents."""
+    """A frozen VAE with its latent normalisation. Encodes to normalised mean Latents.
+    The `vae` kind of the Encoder protocol (world v2 SPEC §8)."""
+
+    kind = KIND
+    grid = LATENT_SHAPE
+    can_decode = True
 
     def __init__(self, vae: VAE, latent_mean: Tensor, latent_std: Tensor, *, device=None,
                  name: str | None = None, card: dict | None = None) -> None:
@@ -269,39 +280,6 @@ def _provenance(data: str | Path, device: torch.device, stats_frames: int) -> di
 
 
 # -- training data (SPEC §3.2, §5.1) --------------------------------------------------------
-class FrameSampler:
-    """Train Frames drawn uniformly with replacement, rendered on the fly, with their car-region masks."""
-
-    def __init__(self, es, seed: int, stream: int) -> None:
-        from toycar.dataset import frame_dataset
-
-        self.es = es
-        self.items = frame_dataset(es)
-        self.rng = np.random.default_rng([seed, stream])
-        self._bg: dict[int, np.ndarray] = {}
-
-    def background(self, e: int) -> np.ndarray:
-        if e not in self._bg:
-            self._bg[e] = cc.background(self.es.track(e), self.es.look(e))
-        return self._bg[e]
-
-    def batch(self, n: int) -> tuple[np.ndarray, np.ndarray]:
-        idx = self.rng.integers(len(self.items), size=n)
-        frames = np.empty((n, 64, 64, 3), np.uint8)
-        bgs = np.empty_like(frames)
-        for j, i in enumerate(idx):
-            e, t = self.items.locate(int(i))
-            frames[j] = self.es.frames(e, [t])[0]
-            bgs[j] = self.background(e)
-        return frames, cc.car_region(frames, bgs)
-
-    def get_state(self) -> str:
-        return json.dumps(self.rng.bit_generator.state)
-
-    def set_state(self, s: str) -> None:
-        self.rng.bit_generator.state = json.loads(s)
-
-
 def rec_loss(xhat: Tensor, x: Tensor, mask: Tensor, lam: float) -> Tensor:
     """Weighted mean L1: weight 1 + λ in the car region, 1 elsewhere (SPEC §3.2)."""
     w = 1.0 + lam * mask.float()[:, None]
@@ -358,7 +336,7 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: lr_factor(s, steps, int(cfg["warmup"]), float(cfg["lr_final"])))
     ds = open_dataset(data_path(cfg["data"]), check=False)
-    sampler = FrameSampler(ds.split(cfg["split"]), seed, 0)
+    sampler = FrameSampler(ds.split(cfg["split"]), seed=seed, stream=0)
     gen = torch.Generator(device=dev).manual_seed(seed)
     val_es = ds.split("val")
     vframes = cc.eval_frames(val_es, int(cfg["val_frames"]))
@@ -389,7 +367,8 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
     last = {"loss": math.nan, "rec": math.nan, "kl": math.nan, "val_rec": math.nan}
     model.train()
     for step in range(start + 1, steps + 1):
-        frames, mask = sampler.batch(batch)
+        b = sampler.sample(batch)
+        frames, mask = b["frames"], b["car_mask"]
         x = to_x(torch.from_numpy(frames).to(dev))
         m = torch.from_numpy(mask).to(dev)
         mu, logvar = model.encode(x)
@@ -458,12 +437,12 @@ def _val_rec(model: VAE, frames: np.ndarray, mask: np.ndarray, dev: torch.device
 @torch.no_grad()
 def latent_stats(model: VAE, es, n: int, seed: int, dev: torch.device) -> tuple[Tensor, Tensor]:
     """Per-channel mean / std of μ over n train Frames from stream [seed, 1] (SPEC §3.3)."""
-    sampler = FrameSampler(es, seed, 1)
+    sampler = FrameSampler(es, seed=seed, stream=1)
     s1 = torch.zeros(Z, dtype=torch.float64)
     s2 = torch.zeros(Z, dtype=torch.float64)
     cnt = 0
     for i in range(0, n, 256):
-        frames, _ = sampler.batch(min(256, n - i))
+        frames = sampler.sample(min(256, n - i))["frames"]
         mu, _ = model.encode(to_x(torch.from_numpy(frames).to(dev)))
         mu = mu.cpu().double()
         s1 += mu.sum(dim=(0, 2, 3))
@@ -501,10 +480,13 @@ def _finish(cfg: dict, run: Path, dev: torch.device, model: VAE, info: dict) -> 
 
 # -- evaluation (SPEC §4.4) -----------------------------------------------------------------
 def evaluate(comp: Compressor, data: str | Path, n_frames: int = cc.N_FRAMES, *, noisy: bool = True,
-             probes: Sequence[str] = COLOUR_PROBES, quiet: bool = False) -> dict:
-    """The full check on n val Frames: clean, noisy, per colour Probe. Returns
-    {"summary": {"clean", "noisy", "probes"}, "clean": (rows, orig, rec), "probes": {name: (rows, orig, rec)}}."""
+             probes: Sequence[str] | None = None, quiet: bool = False) -> dict:
+    """The full check on n val Frames: clean, noisy, per Probe (default: COLOUR_PROBES on v1 data,
+    V2_PROBES on Dataset v2). Returns {"summary": {"clean", "noisy", "probes"},
+    "clean": (rows, orig, rec), "probes": {name: (rows, orig, rec)}}."""
     es = open_dataset(data, check=False).split("val")
+    if probes is None:
+        probes = COLOUR_PROBES if es.version == 1 else V2_PROBES
     frames = cc.eval_frames(es, n_frames)
     tracks = [es.track(e) for e, _ in frames]
     states = [State(*map(float, es.arrays["states"][e, t])) for e, t in frames]
@@ -515,7 +497,8 @@ def evaluate(comp: Compressor, data: str | Path, n_frames: int = cc.N_FRAMES, *,
         rps = [es.look(e, probe or "train") for e, _ in frames]
         orig = np.stack([es.frames(e, [t], probe or "train")[0] for e, t in frames])
         rec = comp.reconstruct(orig, noise, torch.Generator().manual_seed(NOISE_SEED))
-        res = cc.check(orig, rec, states, rps, tracks, branch=branch, label=None if quiet else f"{tag} — {label}")
+        res = cc.check(orig, rec, states, rps, tracks, branch=branch, label=None if quiet else f"{tag} — {label}",
+                       probe=probe)
         return res, orig, rec
 
     clean, orig, rec = one(None, 0.0, f"clean latents ({len(frames)} val Frames)")
@@ -525,7 +508,7 @@ def evaluate(comp: Compressor, data: str | Path, n_frames: int = cc.N_FRAMES, *,
     summary["probes"] = {}
     sheets = {}
     for p in probes:
-        r, po, pr = one(p, 0.0, f"probe {p} (report only)")
+        r, po, pr = one(p, 0.0, f"Probe {p} (report only)")
         summary["probes"][p] = cc.jsonable(r)
         sheets[p] = (r["rows"], po, pr)
     return {"summary": summary, "clean": (clean["rows"], orig, rec), "probes": sheets}
@@ -586,7 +569,7 @@ def promote(run: Path, name: str, *, force: bool = False, root: Path = CHECKPOIN
              {p: v["all"] for p, v in metrics["check"]["probes"].items()} for k in metrics["check"]}
     check["clean_slices"] = {k: v for k, v in metrics["check"]["clean"].items() if k != "all"}
     card = {
-        "name": name, "created": _now(), "source_run": _rel(run),
+        "name": name, "kind": KIND, "created": _now(), "source_run": _rel(run),
         **{k: prov[k] for k in ("git_commit", "git_dirty", "code_sha256", "torch_version", "device", "dataset",
                                 "manifest_sha256", "split", "stats_frames")},
         "config": {k: v for k, v in cfg.items() if k not in ("provenance",)},

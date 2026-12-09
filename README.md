@@ -119,6 +119,8 @@ caffeinate -i uv run python -m wam.compressor train --name vae-v1
 uv run python -m wam.compressor promote runs/vae/<run> --name vae-v2         # Checkpoint names are never reused
 ```
 
+On Dataset v2 (`--data data/step3-v2`), `eval` also scores the eight held-out Look Probes (5 % unreadable allowed; `wedge_nose` gates on heading only) next to the v1 colour Probes. On `data/step3-v1` it reproduces the Step 4 numbers exactly.
+
 Loading `vae-v1` prints a warning that `src/wam/compressor.py` changed since it was trained. That is expected: shared helpers were moved out of that file afterwards. The weights are unaffected.
 
 ### Steps 5–8: the world action model `wam-v1`
@@ -189,8 +191,10 @@ uv run --group viz python -m wam.closedloop video runs/drive/<run> --episode K [
 ```
 src/toycar/          simulator (torch-free): track, physics, render, env, expert, dataset, drive, replay
 src/wam/             models (PyTorch)
-  compressor.py      Step 4 VAE: train / eval / show / promote, load / encode / decode
-  carcheck.py        car-visibility check: is the car's position and heading readable in a Frame?
+  compressor.py      Step 4 VAE: train / eval / show / promote, load / encode / decode (the `vae` Encoder kind)
+  encoder.py         world v2 Encoder protocol: load any frozen Encoder by its card's kind, Latent normalisation
+  data.py            world v2 training samplers: Frames, Clips (the IDM pair), Windows; train Look only
+  carcheck.py        car-visibility check: is the car's position and heading readable in a Frame? (lit Look colours)
   runs.py            Run directories and provenance helpers
   model.py           ModelConfig, token layout, RoPE, transformer blocks, WAM network
   flow.py            action normalisation, noise levels, losses, Euler sampler, guidance

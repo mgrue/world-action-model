@@ -25,6 +25,7 @@ from toycar.dataset import open_dataset
 from . import compressor as C
 from . import evaluate as E
 from . import flow
+from .data import WindowSampler
 from .model import ModelConfig, build, n_params
 from .runs import (CHECKPOINTS, REPO, _git_info, _new_run_dir, _now, _read_weights, _rel, _save_atomic, _sha256,
                    _sync, _Tee, data_path)
@@ -102,42 +103,6 @@ def ema_update(ema: nn.Module, model: nn.Module, decay: float) -> None:
 
 
 # -- data (SPEC §6.1, §6.2) ------------------------------------------------------------------
-class WindowSampler:
-    """Uniform over train Windows: a seeded permutation per pass from numpy default_rng([seed, 1])."""
-
-    def __init__(self, windows, seed: int) -> None:
-        self.w = windows
-        self.rng = np.random.default_rng([seed, 1])
-        self.pass_state = json.dumps(self.rng.bit_generator.state)
-        self.perm = self.rng.permutation(len(windows))
-        self.pos = 0
-        self.passes = 0
-
-    def indices(self, n: int) -> np.ndarray:
-        out = []
-        while n:
-            if self.pos == len(self.perm):
-                self.pass_state = json.dumps(self.rng.bit_generator.state)
-                self.perm = self.rng.permutation(len(self.w))
-                self.pos = 0
-                self.passes += 1
-            k = min(n, len(self.perm) - self.pos)
-            out.append(self.perm[self.pos : self.pos + k])
-            self.pos += k
-            n -= k
-        return np.concatenate(out)
-
-    def get_state(self) -> str:
-        return json.dumps({"pass_state": self.pass_state, "pos": self.pos, "passes": self.passes})
-
-    def set_state(self, s: str) -> None:
-        d = json.loads(s)
-        self.rng.bit_generator.state = json.loads(d["pass_state"])
-        self.pass_state = d["pass_state"]
-        self.perm = self.rng.permutation(len(self.w))
-        self.pos, self.passes = int(d["pos"]), int(d["passes"])
-
-
 def render_batch(w, idx) -> dict[str, np.ndarray]:
     """The v1 WAM's inputs from world v2 Windows: the Frame at t (`obs_frames[-1]`) and the State
     features of `state_raw` (legacy State-input path, until the WAM moves to the Observation)."""
@@ -287,8 +252,9 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: C.lr_factor(s, steps, warm, final))
     comp = _load_compressor(cfg, dev, root)
     ds = open_dataset(data_path(cfg["data"]), check=False)
-    windows = ds.split("train").windows(horizon=mcfg.horizon, future_frames=mcfg.future_frames)
-    sampler = WindowSampler(windows, seed)
+    sampler = WindowSampler(ds.split("train"), seed=seed, stream=1, horizon=mcfg.horizon,
+                            future_frames=mcfg.future_frames)
+    windows = sampler.windows
     gen = torch.Generator().manual_seed(seed)
     val = ValSet(ds, mcfg, comp, int(cfg["val_windows"]), dev, int(cfg["val_seed"]))
     ev = _Eval(ds, mcfg, E.sizes(cfg["eval_windows"]))

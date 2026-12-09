@@ -3,17 +3,25 @@
 Compares a reconstruction (or any predicted Frame) with its original Frame. It knows nothing
 about the compressor, so later Steps can score predicted or Probe Frames with it. numpy only;
 `contact_sheet` imports matplotlib lazily.
+
+World v2 (SPEC §12.6): the empty-Track background is rendered with the episode's full Look, and the
+estimator matches the *lit* body and nose colours per pixel (colour × brightness × wb + the gradient
+there). For a v1 Look lighting is the identity, so v1 numbers are unchanged. Unreadable-share limit:
+1 % on training Looks, 5 % on Look Probes; `wedge_nose` rows gate on heading only.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
-from toycar import RenderParams, State, Track, render
+from toycar import RenderParams, State, Track
+from toycar.look import LOOK_PROBES, V1_COLOUR_PROBES, LookSpec, lift_render_params
+from toycar.render import background as _render_background
 
 PX = 64 / 40.0  # pixels per metre
 SEARCH_M = 4.0  # search square half-width around the original's estimate
@@ -23,18 +31,64 @@ N_FRAMES = 4096
 THRESH = {"pos_p95": 0.3, "pos_max": 0.6, "head_p95": 10.0, "head_max": 30.0}
 READABLE_DEG = 20.0  # a Frame counts only if the estimator reads the ORIGINAL within this of the true heading
 MAX_UNREADABLE = 0.01  # more unreadable Frames than this share → the check itself is INVALID
+MAX_UNREADABLE_PROBE = 0.05  # … on a Look Probe or geometry Probe row (SPEC §12.6)
+GEOMETRY_PROBES = ("wide_fork",)
+HEADING_ONLY = ("wedge_nose",)  # the estimator's centroid sits 0.59 m back by shape: no position thresholds
 SLICES = ("all", "section", "fast", "kerb")
 FAST_MPS = 8.0
 KERB_M = 0.5
 
-EMPTY = State(-100.0, -100.0, 0.0, 0.0)  # renders the empty Track
+EMPTY = State(-100.0, -100.0, 0.0, 0.0)  # far outside the frame: renders the empty Track
 
 Pose = tuple[float, float, float | None]
+Look = LookSpec | RenderParams
 
 
-def background(track: Track, rp: RenderParams) -> np.ndarray:
-    """The empty-track render in the episode's colours."""
-    return render(EMPTY, track, rp)
+def as_look(look: Look) -> LookSpec:
+    """A Look spec; a v1 `RenderParams` is lifted to its v1 Look."""
+    return lift_render_params(look) if isinstance(look, RenderParams) else look
+
+
+def background(track: Track, look: Look) -> np.ndarray:
+    """The lit 64 × 64 empty-Track Frame under the episode's full Look (texture, decor, lighting)."""
+    return _render_background(track, as_look(look)).base
+
+
+@lru_cache(maxsize=256)
+def _lit(colour: tuple, brightness: float, wb: tuple, grad_levels: float, grad_dir: float) -> np.ndarray:
+    u = (np.arange(64) + 0.5) / 64 - 0.5
+    gu, gw = np.meshgrid(u, u)  # gu: column, gw: row
+    g = grad_levels * 2 * (gu * math.cos(grad_dir) + gw * math.sin(grad_dir))
+    out = np.array(colour, np.float64) * brightness * np.array(wb, np.float64) + g[..., None]
+    out = np.clip(np.round(out), 0, 255)
+    out.flags.writeable = False
+    return out
+
+
+def lit_colour(colour, look: Look) -> np.ndarray:
+    """(64, 64, 3) float64: `colour` as the Look's lighting shows it at each output pixel, rounded and
+    clipped like a rendered pixel. For a v1 Look this is the colour itself everywhere."""
+    lk = as_look(look)
+    return _lit(tuple(float(c) for c in colour), lk.brightness, tuple(lk.wb), lk.grad_levels, lk.grad_dir)
+
+
+def probe_kind(name: str | None) -> str | None:
+    """How a report row is labelled: "look" (a held-out Look Probe), "geometry" (a Track Probe),
+    "v1_colour" (a v1 colour Probe: in-distribution in world v2) or None (the training Look)."""
+    if name is None or name == "train":
+        return None
+    if name in GEOMETRY_PROBES:
+        return "geometry"
+    if name in V1_COLOUR_PROBES:
+        return "v1_colour"
+    if name in LOOK_PROBES or name == "heldout":
+        return "look"
+    raise ValueError(f"unknown Probe {name!r}")
+
+
+def max_unreadable(name: str | None) -> float:
+    """The unreadable-share limit of a row: 5 % on Look and geometry Probes, else 1 %."""
+    return MAX_UNREADABLE_PROBE if probe_kind(name) in ("look", "geometry") else MAX_UNREADABLE
 
 
 def car_region(frame: np.ndarray, bg: np.ndarray) -> np.ndarray:
@@ -60,9 +114,10 @@ def _wrap_deg(a: float) -> float:
 _YS, _XS = np.mgrid[0:64, 0:64] + 0.5
 
 
-def estimate(frame: np.ndarray, background: np.ndarray, rp: RenderParams,
+def estimate(frame: np.ndarray, background: np.ndarray, look: Look,
              centre: tuple[float, float] | None = None) -> Pose | None:
-    """(x, y, θ or None) in metres / radians, or None if no car. `centre` (metres) limits the search."""
+    """(x, y, θ or None) in metres / radians, or None if no car. `centre` (metres) limits the search.
+    Car pixels are classed as nose or body against the Look's lit colours at that pixel."""
     f = frame.astype(np.float64)
     diff = np.abs(f - background.astype(np.float64)).sum(-1)
     w = np.clip(diff / FULL, 0, 1)
@@ -73,8 +128,8 @@ def estimate(frame: np.ndarray, background: np.ndarray, rp: RenderParams,
     total = w.sum()
     if total < 1.0:
         return None
-    db = np.linalg.norm(f - np.array(rp.body, float), axis=-1)
-    dn = np.linalg.norm(f - np.array(rp.nose, float), axis=-1)
+    db = np.linalg.norm(f - lit_colour(look.body, look), axis=-1)
+    dn = np.linalg.norm(f - lit_colour(look.nose, look), axis=-1)
     wn = w * (dn < db)
     cx, cy = (w * _XS).sum() / total, (w * _YS).sum() / total
     if wn.sum() < 0.2:
@@ -115,11 +170,11 @@ def _as_state(s) -> State:
     return s if isinstance(s, State) else State(*(float(v) for v in s))
 
 
-def score_frame(orig: np.ndarray, rec: np.ndarray, state: State, rp: RenderParams, bg: np.ndarray,
+def score_frame(orig: np.ndarray, rec: np.ndarray, state: State, look: Look, bg: np.ndarray,
                 track: Track, branch: int) -> dict:
     """One per-Frame row of §4.3."""
-    po = estimate(orig, bg, rp)
-    pr = estimate(rec, bg, rp, centre=None if po is None else po[:2])
+    po = estimate(orig, bg, look)
+    pr = estimate(rec, bg, look, centre=None if po is None else po[:2])
     region = car_region(orig, bg)
     found = pr is not None and po is not None
     pos = math.hypot(pr[0] - po[0], pr[1] - po[1]) if found else math.inf
@@ -136,8 +191,9 @@ def score_frame(orig: np.ndarray, rec: np.ndarray, state: State, rp: RenderParam
     }
 
 
-def slice_stats(rows: Sequence[Mapping]) -> dict:
-    """Stats over the readable rows of one slice; `skip` = unreadable rows left out."""
+def slice_stats(rows: Sequence[Mapping], heading_only: bool = False) -> dict:
+    """Stats over the readable rows of one slice; `skip` = unreadable rows left out. `heading_only`
+    drops the position thresholds from the verdict (the numbers are still reported)."""
     rd = [r for r in rows if r.get("readable", True)]
     s: dict = {"n": len(rows), "skip": len(rows) - len(rd)}
     if not rd:
@@ -154,21 +210,27 @@ def slice_stats(rows: Sequence[Mapping]) -> dict:
         psnr=float(np.mean([r["psnr"] for r in rd])), psnr_car=float(np.mean([r["psnr_car"] for r in rd])),
         psnr_bg=float(np.mean([r["psnr_bg"] for r in rd])),
     )
-    s["passed"] = (s["found"] == 1.0 and s["pos_p95"] <= THRESH["pos_p95"] and s["pos_max"] <= THRESH["pos_max"]
+    pos_ok = heading_only or (s["pos_p95"] <= THRESH["pos_p95"] and s["pos_max"] <= THRESH["pos_max"])
+    s["passed"] = (s["found"] == 1.0 and pos_ok
                    and s["head_p95"] <= THRESH["head_p95"] and s["head_max"] <= THRESH["head_max"])
     return s
 
 
-def summarise(rows: Sequence[Mapping], label: str | None = None) -> dict:
-    """Per-slice stats with verdicts (§4.4); only `all` gates. Prints the table when `label` is given."""
-    out: dict = {"all": slice_stats(rows)}
+def summarise(rows: Sequence[Mapping], label: str | None = None, *, probe: str | None = None) -> dict:
+    """Per-slice stats with verdicts (§4.4); only `all` gates. Prints the table when `label` is given.
+    `probe` names the Probe the rows were rendered under: it sets the unreadable-share limit, whether
+    position gates (not on `wedge_nose`) and the row's `probe` / `kind` label."""
+    heading_only = probe in HEADING_ONLY
+    out: dict = {"all": slice_stats(rows, heading_only)}
     a = out["all"]
-    a["valid"] = a["skip"] <= MAX_UNREADABLE * a["n"]
+    a["valid"] = a["skip"] <= max_unreadable(probe) * a["n"]
     a["verdict"] = "INVALID" if not a["valid"] else ("PASS" if a["passed"] else "FAIL")
+    if probe is not None:
+        a.update(probe=probe, kind=probe_kind(probe), heading_only=heading_only)
     for k in SLICES[1:]:
         sub = [r for r in rows if r[k]]
         if sub:
-            out[k] = slice_stats(sub)
+            out[k] = slice_stats(sub, heading_only)
             out[k]["verdict"] = "PASS" if out[k]["passed"] else "FAIL"
     fin = [r["pos_true"] for r in rows if r.get("readable", True) and math.isfinite(r["pos_true"])]
     a["vs_true_pos_p95"] = float(np.percentile(fin, 95)) if fin else math.inf
@@ -180,7 +242,9 @@ def summarise(rows: Sequence[Mapping], label: str | None = None) -> dict:
 
 
 def print_table(summary: Mapping, label: str) -> None:
-    print(f"\n{label}")
+    a = summary["all"]
+    tag = {"look": "Look Probe", "geometry": "geometry Probe", "v1_colour": "v1 colour Probe"}.get(a.get("kind"))
+    print(f"\n{label}" + (f"  [{tag}{', heading only' if a.get('heading_only') else ''}]" if tag else ""))
     print(f"  {'slice':8s} {'n':>5s} {'skip':>4s} {'found':>6s} {'pos p95':>8s} {'pos max':>8s} {'head p95':>9s} "
           f"{'head max':>9s} {'PSNR':>6s} {'car':>6s} {'bg':>6s}  verdict")
     for k in SLICES:
@@ -192,24 +256,25 @@ def print_table(summary: Mapping, label: str) -> None:
               f"{s['verdict']}", flush=True)
 
 
-def check(originals: np.ndarray, reconstructions: np.ndarray, states, render_params: Sequence[RenderParams],
-          track: Track | Sequence[Track], *, branch, label: str | None = None) -> dict:
-    """The full check over Frames aligned by index. `track` is one Track or one per Frame (world v2 data).
+def check(originals: np.ndarray, reconstructions: np.ndarray, states, looks: Sequence[Look],
+          track: Track | Sequence[Track], *, branch, label: str | None = None, probe: str | None = None) -> dict:
+    """The full check over Frames aligned by index. `looks` holds one Look (or v1 RenderParams) per Frame,
+    `track` is one Track or one per Frame (world v2 data); `probe` as in `summarise`.
     Returns {slice: stats, …, "rows": per-Frame rows}."""
     n = len(originals)
     tracks = [track] * n if isinstance(track, Track) else list(track)
-    if not (len(reconstructions) == len(states) == len(render_params) == len(branch) == len(tracks) == n):
-        raise ValueError("originals, reconstructions, states, render_params, track and branch must align per Frame")
+    if not (len(reconstructions) == len(states) == len(looks) == len(branch) == len(tracks) == n):
+        raise ValueError("originals, reconstructions, states, looks, track and branch must align per Frame")
     bgs: dict = {}
     rows = []
     for i in range(n):
-        rp, tr = render_params[i], tracks[i]
-        key = (tr.spec, rp)
+        lk, tr = as_look(looks[i]), tracks[i]
+        key = (tr.spec, lk)
         if key not in bgs:
-            bgs[key] = background(tr, rp)
-        rows.append(score_frame(originals[i], reconstructions[i], _as_state(states[i]), rp, bgs[key], tr,
+            bgs[key] = background(tr, lk)
+        rows.append(score_frame(originals[i], reconstructions[i], _as_state(states[i]), lk, bgs[key], tr,
                                 int(branch[i])))
-    out = summarise(rows, label)
+    out = summarise(rows, label, probe=probe)
     out["rows"] = rows
     return out
 
@@ -223,7 +288,7 @@ def jsonable(summary: Mapping) -> dict:
             return float(v) if math.isfinite(v) else None
         if isinstance(v, (int, np.integer)):
             return int(v)
-        return v
+        return v  # strings (probe, kind) and None
 
     return {k: {kk: fix(vv) for kk, vv in v.items()} for k, v in summary.items() if k != "rows"}
 
