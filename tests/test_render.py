@@ -102,3 +102,18 @@ def test_render_speed_new_colours(track):
     for k in range(n):
         render(State(20.0, 27.5, 0.3, 0.0), track, RenderParams(grass=(46, 110, k % 256), road=(k % 256, 70, 76)))
     assert (time.perf_counter() - t0) / n < 2e-3
+
+
+def test_render_v1_golden(track):
+    """World v2 SPEC §3.4: for v1 Looks the renderer stays bit-identical to the pre-v2 renderer.
+    The golden file was written once with that renderer (tests/golden/generate_render_v1.py)."""
+    from pathlib import Path
+
+    from toycar.dataset import COLOUR_FIELDS
+
+    g = np.load(Path(__file__).parent / "golden" / "render_v1.npz")
+    states = [State(*row) for row in g["states"]]
+    for name, colours, frames in zip(g["param_names"], g["params"], g["frames"], strict=True):
+        rp = RenderParams(**{f: tuple(int(c) for c in colours[j]) for j, f in enumerate(COLOUR_FIELDS)})
+        for k, s in enumerate(states):
+            assert np.array_equal(render(s, track, rp), frames[k]), f"{name}, state {k}"
