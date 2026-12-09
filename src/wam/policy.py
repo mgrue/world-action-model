@@ -411,7 +411,7 @@ def cmd_show(a) -> int:
     policy = load(a.target, _device(a), root=a.root)
     ds = _open(_target_data(policy, a.data))
     sz = E.sizes(a.eval_windows)
-    sub, ref = E.subsets(ds, policy.horizon, sz), E.fork_references(ds, policy.horizon)
+    sub, ref = E.subsets(ds, policy.horizon, sz), E.references(ds, policy.horizon)
     is_run = policy.card is None
     out = a.out or (Path(a.target) / "samples.png" if is_run else Path("samples.png"))
     E.contact_sheet(out, policy.name or Path(a.target).name, E.sheet_data(policy, ds, sub, ref, sz))

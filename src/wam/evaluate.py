@@ -1,7 +1,10 @@
 """Evaluation and checks for the world action model (SPEC §9).
 
-Eval data is computed, not stored: `subsets(ds, horizon)` and `fork_references(ds)` are deterministic
+Eval data is computed, not stored: `subsets(ds, horizon)` and `references(ds, horizon)` are deterministic
 functions of the dataset and fixed seeds, and their hash goes into `metrics.json` and the card.
+Fork Windows are classified against Fork references: on v2 data the counterfactual ones, the clean Expert
+rolled out from each Window's true State once per Branch (world v2 SPEC §12.4); on v1 data the pooled table
+`fork_references(ds)`, so that `wam-v1`'s Step 7 numbers reproduce (§18 C21).
 All sampling uses the Policy it is given (EMA weights), 10 Euler steps, no CFG and fixed seeds.
 A Policy gets each Window's Observation (Frames at t − 6, t − 3, t, Speed reading, Instruction); a
 `LegacyPolicy` (`wam-v1`) also gets the true State's features, as it was trained (world v2 SPEC §10.4).
@@ -21,6 +24,7 @@ import numpy as np
 
 from toycar import State
 from toycar.dataset import Windows
+from toycar.expert import fork_reference
 from toycar.observe import OBS_OFFSETS, Observation
 
 from . import carcheck as cc
@@ -101,6 +105,48 @@ def fork_references(ds, horizon: int = REF_HORIZON) -> np.ndarray:
     return ref[:, :, :horizon]
 
 
+class Counterfactual:
+    """Marker for counterfactual Fork references (world v2 SPEC §12.4), with a cache of the rollouts per
+    (EpisodeSet, episode, t); `window_references` computes them."""
+
+    kind = "counterfactual"
+
+    def __init__(self, horizon: int) -> None:
+        self.horizon = int(horizon)
+        self._cache: dict[tuple[int, int, int], np.ndarray] = {}
+
+    def window(self, es, e: int, t: int) -> np.ndarray:
+        key = (id(es), int(e), int(t))
+        ref = self._cache.get(key)
+        if ref is None:
+            st = State(*map(float, es.arrays["states"][e, t]))
+            ref = self._cache[key] = fork_reference(es.track(e), st, es.direction(e), self.horizon)
+        return ref
+
+
+References = np.ndarray | Counterfactual
+
+
+def references(ds, horizon: int = REF_HORIZON) -> References:
+    """The Fork references for `ds`: the pooled table for v1 data (§18 C21), counterfactual for v2 data."""
+    if ds.split("val").version == 1:
+        return fork_references(ds, horizon)
+    return Counterfactual(horizon)
+
+
+def window_references(w: Windows, ref: References, info: ForkInfo | None = None) -> np.ndarray:
+    """(n, 2, H) references of each Window: the pooled table at its entry offset, or the counterfactual
+    rollouts from its true State (`state_raw`)."""
+    info = fork_info(w) if info is None else info
+    if isinstance(ref, Counterfactual):
+        H = ref.horizon
+        out = np.empty((len(w), 2, H))
+        for j, (e, t) in enumerate(w.index[:, :2]):
+            out[j] = ref.window(w.episodes, int(e), int(t))
+        return out
+    return ref[info.entry]
+
+
 def classify(steer: np.ndarray, r0: np.ndarray, r1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Nearer reference (0 outer, 1 inner) by RMS over the steer values, and r = d_near / (d_near + d_far)."""
     d0 = np.sqrt(((steer - r0) ** 2).mean(-1))
@@ -108,14 +154,14 @@ def classify(steer: np.ndarray, r0: np.ndarray, r1: np.ndarray) -> tuple[np.ndar
     return (d1 < d0).astype(np.int64), np.minimum(d0, d1) / (d0 + d1 + 1e-9)
 
 
-def fork_metrics(steer: np.ndarray, entry: np.ndarray, instr: np.ndarray, ref: np.ndarray) -> dict:
-    """steer (n, S, H) Direction-normalised samples; entry, instr (n,). Commit, following, `any` balance and
-    two-sided (SPEC §9.3); NaN where a set is empty."""
-    n = len(entry)
+def fork_metrics(steer: np.ndarray, instr: np.ndarray, refs: np.ndarray) -> dict:
+    """steer (n, S, H) Direction-normalised samples; instr (n,); refs (n, 2, H) each Window's references
+    (`window_references`). Commit, following, `any` balance and two-sided (SPEC §9.3); NaN where a set is empty."""
+    n = len(instr)
     if n == 0:
         return {"commit": math.nan, "follow": math.nan, "any_balance": math.nan, "any_two_sided": math.nan,
                 "n_windows": 0, "n_samples": 0}
-    cls, r = classify(steer, ref[entry, 0][:, None], ref[entry, 1][:, None])
+    cls, r = classify(steer, refs[:, 0][:, None], refs[:, 1][:, None])
     oi, an = instr != INSTR_IDS["any"], instr == INSTR_IDS["any"]
     return {
         "commit": float((r < COMMIT_R).mean()),
@@ -204,9 +250,12 @@ def subsets(ds, horizon: int = 16, sz: Mapping | None = None) -> Subsets:
     return Subsets(general, fork, pgen, pfork, h.hexdigest())
 
 
-def eval_hash(sub: Subsets, ref: np.ndarray) -> str:
+def eval_hash(sub: Subsets, ref: References) -> str:
     h = hashlib.sha256(sub.hash.encode())
-    h.update(np.ascontiguousarray(np.nan_to_num(ref, nan=-99.0), np.float64).tobytes())
+    if isinstance(ref, Counterfactual):
+        h.update(f"counterfactual:{ref.horizon}".encode())
+    else:
+        h.update(np.ascontiguousarray(np.nan_to_num(ref, nan=-99.0), np.float64).tobytes())
     return h.hexdigest()
 
 
@@ -266,12 +315,30 @@ def sample_chunks(policy, x: Inputs, n_samples: int, seed: int, *, n_steps: int 
     return a.astype(np.float64), f
 
 
-def _fork_eval(policy, w: Windows, ref: np.ndarray, n_samples: int, seed: int, **kw) -> tuple[dict, np.ndarray]:
+def _fork_eval(policy, w: Windows, ref: References, n_samples: int, seed: int, **kw) -> tuple[dict, np.ndarray]:
     x = inputs(w)
     info = fork_info(w)
     a, _ = sample_chunks(policy, x, n_samples, seed, **kw)
     steer = a[..., 0] * info.sign[:, None, None]
-    return fork_metrics(steer, info.entry, info.instr, ref), steer
+    return fork_metrics(steer, info.instr, window_references(w, ref, info)), steer
+
+
+def label_check(ds, horizon: int = REF_HORIZON, split: str = "val") -> dict:
+    """The clean labels of every Fork Window 1 ≤ e ≤ min(MAX_ENTRY, H) of `split`, classified against the Fork
+    references: the hand-off certificate's Fork-reference sanity (world v2 SPEC §16 check 4: commit ≥ 0.99, follow
+    = 1.0 on val). `follow` here compares with the Planned branch, which every Instruction's labels follow."""
+    w = ds.split(split).windows(horizon=horizon, future_frames=())
+    w = w.subset(w.approaches_section)
+    info = fork_info(w)
+    ok = (info.entry >= 1) & (info.entry <= min(MAX_ENTRY, horizon))
+    w = w.subset(ok)
+    info = fork_info(w)
+    if len(w) == 0:
+        return {"commit": math.nan, "follow": math.nan, "n_windows": 0}
+    refs = window_references(w, references(ds, horizon), info)
+    cls, r = classify(info.steer, refs[:, 0], refs[:, 1])
+    return {"commit": float((r < COMMIT_R).mean()), "follow": float((cls == info.planned).mean()),
+            "n_windows": int(len(w))}
 
 
 # -- imagined future (SPEC §9.5) -------------------------------------------------------------
@@ -354,7 +421,7 @@ def step7(rows: Sequence[Mapping], video: bool) -> dict:
     return out
 
 
-def periodic(policy, sub: Subsets, ref: np.ndarray, sz: Mapping) -> dict:
+def periodic(policy, sub: Subsets, ref: References, sz: Mapping) -> dict:
     """The report-only periodic sampling metrics (SPEC §9.4)."""
     x = inputs(sub.periodic_general)
     a, _ = sample_chunks(policy, x, 1, SEEDS["periodic_general"])
@@ -365,12 +432,12 @@ def periodic(policy, sub: Subsets, ref: np.ndarray, sz: Mapping) -> dict:
 
 
 def evaluate(policy, ds, *, sz: Mapping | None = None, sweeps: bool = False, quiet: bool = False,
-             sub: Subsets | None = None, ref: np.ndarray | None = None) -> dict:
+             sub: Subsets | None = None, ref: References | None = None) -> dict:
     """The §9.2–§9.5 gates and report (Step 7's check is added by the caller from the Run's log)."""
     t0 = time.time()
     sz = sz or sizes()
     H = policy.horizon
-    ref = fork_references(ds, H) if ref is None else ref
+    ref = references(ds, H) if ref is None else ref
     sub = subsets(ds, H, sz) if sub is None else sub
     S = int(sz["samples"])
 
@@ -388,13 +455,14 @@ def evaluate(policy, ds, *, sz: Mapping | None = None, sweeps: bool = False, qui
     out = {"gates": g, "verdict": verdict, "general": general, "fork": fork, "report": report,
            "thresholds": {"gates": {k: (list(v) if isinstance(v, tuple) else v) for k, v in GATES.items()},
                           "commit_r": COMMIT_R, "max_entry": MAX_ENTRY, "step7": STEP7},
+           "fork_references": "counterfactual" if isinstance(ref, Counterfactual) else "pooled",
            "sizes": dict(sz), "eval_data_sha256": eval_hash(sub, ref), "eval_s": round(time.time() - t0, 1)}
     if not quiet:
         print_report(out)
     return out
 
 
-def run_sweeps(policy, sub: Subsets, ref: np.ndarray, S: int, x: Inputs) -> dict:
+def run_sweeps(policy, sub: Subsets, ref: References, S: int, x: Inputs) -> dict:
     """CFG w × (both / action / video) → following and commit; n_steps → general RMSE and commit (SPEC §9.5)."""
     out: dict = {"cfg": {}, "n_steps": {}}
     if policy.config.objective == "regression":
@@ -469,7 +537,7 @@ def jsonable(obj):
 
 
 # -- contact sheet (SPEC §9.5) ---------------------------------------------------------------
-def sheet_data(policy, ds, sub: Subsets, ref: np.ndarray, sz: Mapping | None = None) -> dict:
+def sheet_data(policy, ds, sub: Subsets, ref: References, sz: Mapping | None = None) -> dict:
     sz = sz or sizes()
     n, S = int(sz["sheet"]), int(sz["samples"])
     gw = sub.general.subset(np.linspace(0, len(sub.general) - 1, min(n, len(sub.general))).astype(np.int64)) \
@@ -491,7 +559,7 @@ def sheet_data(policy, ds, sub: Subsets, ref: np.ndarray, sz: Mapping | None = N
     _, steer = _fork_eval(policy, fw, ref, S, SEEDS["sheet"]) if len(fw) else ({}, np.zeros((0, S, policy.horizon)))
     finfo = fork_info(fw)
     return {"obs": x.frames[:, -1], "true": true, "imagined": im, "ks": ks, "labels": x.labels, "samples": a,
-            "fork_steer": steer, "fork_entry": finfo.entry, "fork_ref": ref}
+            "fork_steer": steer, "fork_entry": finfo.entry, "fork_ref": window_references(fw, ref, finfo)}
 
 
 def contact_sheet(path: str | Path, title: str, d: Mapping) -> None:
@@ -543,8 +611,8 @@ def contact_sheet(path: str | Path, title: str, d: Mapping) -> None:
         k = np.arange(1, d["fork_steer"].shape[2] + 1)
         for s in range(d["fork_steer"].shape[1]):
             ax.plot(k, d["fork_steer"][i, s], color="tab:blue", alpha=0.35, lw=0.8)
-        ax.plot(k, d["fork_ref"][e, 0], color="tab:red", lw=2)
-        ax.plot(k, d["fork_ref"][e, 1], color="tab:green", lw=2)
+        ax.plot(k, d["fork_ref"][i, 0], color="tab:red", lw=2)
+        ax.plot(k, d["fork_ref"][i, 1], color="tab:green", lw=2)
         ax.set_title(f"entry e={e}", fontsize=8)
         ax.set_ylim(-1.05, 1.05)
         ax.tick_params(labelsize=6)

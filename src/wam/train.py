@@ -239,9 +239,9 @@ class _Eval:
         return self._sub
 
     @property
-    def ref(self) -> np.ndarray:
+    def ref(self) -> E.References:
         if self._ref is None:
-            self._ref = E.fork_references(self.ds, self.cfg.horizon)
+            self._ref = E.references(self.ds, self.cfg.horizon)
         return self._ref
 
 

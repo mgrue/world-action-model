@@ -253,7 +253,29 @@ def recoverable(track: Track) -> Callable[[State, Direction], bool]:
     return accept
 
 
-# -- episode scoring (SPEC §6) --------------------------------------------------------------
+# -- counterfactual Fork references (world v2 SPEC §12.4) -----------------------------------
+FORK_BRANCHES: tuple[Branch, Branch] = ("outer", "inner")  # row 0 outer, row 1 inner
+
+
+def fork_reference(track: Track, state: State, direction: Direction, horizon: int) -> np.ndarray:
+    """(2, horizon) float64: the clean Expert law rolled out from `state` for `horizon` Ticks, once committed to
+    each Branch (row 0 outer, row 1 inner); each rollout's steer, Direction-normalised (× +1 cw / −1 ccw) so it
+    compares with `wam.evaluate.classify`. Index k is the steer at Tick t + k (index 0 = the steer in `state`)."""
+    if horizon < 1:
+        raise ValueError(f"horizon must be ≥ 1, got {horizon}")
+    law = Expert(track, "any", _CLEAN)
+    sign = 1.0 if direction == "cw" else -1.0
+    out = np.empty((2, horizon))
+    for b, branch in enumerate(FORK_BRANCHES):
+        st = state
+        for k in range(horizon):
+            a = law.control(st, branch, direction)
+            out[b, k] = a[0] * sign
+            st = step_state(st, a)
+    return out
+
+
+# -- episode scoring (SPEC §6)--------------------------------------------------------------
 @dataclass(frozen=True)
 class EpisodeScore:
     instruction: Instruction

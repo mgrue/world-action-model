@@ -180,15 +180,15 @@ _Avoid_: timestep (when meaning the value), sigma, diffusion step
 ## Closed loop
 
 **Evaluation set**:
-One of the disjoint closed-loop episode lists `dev`, `gate`, `robustness`, each a fixed seed range inside `CLOSED_LOOP_SEED_BLOCK`; episode k of a set plays Instruction × Direction combination k mod 6. Every driver runs the same list. Only the `gate` set produces a verdict, and it is never used for tuning.
+One of the disjoint closed-loop episode lists `dev`, `gate`, `robustness`, each a fixed seed range inside `CLOSED_LOOP_SEED_BLOCK`; episode k of a set plays Instruction × Direction combination k mod 6. Every driver runs the same list. Only the `gate` set produces a verdict, and it is never used for tuning. In world v2 (the default) each episode plays its own Held-out Track from the set's sub-block of `CLOSED_LOOP_TRACK_BLOCK` and its own Look, from a Recoverable start; `--sets v1` keeps the Step 9 lists on the v1 Track.
 _Avoid_: Split (that is recorded data), test set, validation set
 
 **Fractional laps**:
-`progress_m / track.length_m` at the end of an episode — the Lap count without the floor. The Step 9 laps gate uses it; the integer Lap count stays in reports.
+`progress_m / track.length_m` at the end of an episode — the Lap count without the floor. The Step 9 laps gate uses it (kept on `--sets v1`); on the world v2 sets the Pace ratio gates instead and Fractional laps is report-only.
 _Avoid_: laps (when meaning the fractional value)
 
 **Fork flip**:
-A Passage approach where the replans in the 1–12 Ticks before fork entry select Chunks that classify (against the Fork references) to different Branches. Report-only in Step 9.
+A Passage approach where the replans in the 1–12 Ticks before fork entry select Chunks that classify (against the Fork references) to different Branches. Report-only. In world v2 each replan is classified against its own counterfactual Fork references, so `wide_fork` and `v1_track` get Fork flips too.
 _Avoid_: dithering, wobble
 
 **Saboteur**:
@@ -196,7 +196,7 @@ A deliberately broken driver (the clean Expert with one defect) used to prove a 
 _Avoid_: baseline, negative control (when meaning these drivers)
 
 **Stress condition**:
-One report-only change to the gate-style episode used by the robustness report: a Look Probe, the `wide_fork` Track, an off-distribution start (`offset_start`), or Pushes. `none` is the unstressed baseline on the same seeds.
+One report-only change to the gate-style episode used by the robustness report. World v2: the episode's held-out Look (`heldout_look`), an off-distribution start (`offset_start`, still Recoverable), Pushes, a training Track with its training Look (`train_tracks`), or a named Track (`v1_track`, `wide_fork`); the v1 colour Probes stay selectable. `none` is the unstressed baseline on the same seeds and Tracks.
 _Avoid_: test case, scenario
 
 **Push**:
@@ -204,7 +204,7 @@ A loop-side disturbance: for a few Ticks a fixed steer offset (random sign) is a
 _Avoid_: perturbation (too broad), burst (that is the Expert's recording noise)
 
 **Driver**:
-Anything the closed loop can run: each Tick it gets the Frames, States and Infos of its episodes and returns one Action per episode. A Policy is wrapped as a Driver by the replanning Scheme; the Expert and the Saboteurs are Drivers directly.
+Anything the closed loop can run: each Tick it gets the Observations of its episodes (and, only if privileged, their States and Infos) and returns one Action per episode. A Policy is wrapped as a Driver by the replanning Scheme; the Expert and the Saboteurs are Drivers directly.
 _Avoid_: agent, controller (when meaning the closed-loop interface)
 
 **Scheme**:

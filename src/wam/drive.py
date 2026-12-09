@@ -1,9 +1,14 @@
-"""The generic closed loop (Step 9 SPEC §4, §8.1): Drivers, the replanning Scheme and `run_episodes`.
+"""The generic closed loop (Step 9 SPEC §4, §8.1; world v2 SPEC §12.1): Drivers, the replanning Scheme and
+`run_episodes`.
 
-A Driver is anything that, once per Tick, turns the running episodes' Frames, States and Infos into one Action
-each: a `wam.policy` Policy wrapped by a Scheme (`PolicyDriver`), the clean scripted Expert (`ExpertDriver`) or a
-Saboteur (the clean expert with one defect). `run_episodes` plays a list of `EpisodeSpec`s in lockstep, applies the
-Stress condition of each spec and returns one `EpisodeRecord` per episode.
+A Driver is anything that, once per Tick, turns the running episodes' Observations into one Action each: a
+`wam.policy` Policy wrapped by a Scheme (`PolicyDriver`), the clean scripted Expert (`ExpertDriver`) or a Saboteur
+(the clean expert with one defect). `run_episodes` plays a list of `EpisodeSpec`s in lockstep, keeps one `Observer`
+per episode, applies the Stress condition of each spec and returns one `EpisodeRecord` per episode.
+
+Privilege is decided by construction (world v2 SPEC §5.4, §12.1): only Drivers with `privileged = True` (the
+Expert, the Saboteurs, `LegacyPolicy`'s Driver) receive the States and Infos, in `reset` and in `act`. A Learned
+Driver gets `PublicSpec`s and `None` in `reset`, and `privileged=None` in `act`: the Observation is all it sees.
 """
 
 from __future__ import annotations
@@ -12,22 +17,26 @@ import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
 from typing import Protocol
 
 import numpy as np
 
-from toycar.dataset import PROBES, sample_render_params
 from toycar.env import CarEnv
-from toycar.expert import EpisodeScore, Expert, ExpertParams, Instruction, score_episode, start_spec
-from toycar.observe import OBS_OFFSETS, Observation
-from toycar.render import RenderParams
+from toycar.expert import (EpisodeScore, Expert, ExpertParams, Instruction, fork_reference, recoverable,
+                           score_episode, start_spec)
+from toycar.look import LookSpec, RenderParams
+from toycar.observe import Observation, Observer
 from toycar.state import Direction, Info, StartSpec, State
-from toycar.track import WIDE_FORK, Track
+from toycar.physics import wrap
+from toycar.track import Track, TrackSpec
 
-# -- Stress conditions (SPEC §8.1) ----------------------------------------------------------
-COLOUR_CONDITIONS = ("brown_grass", "light_road", "blue_car", "no_kerb")
-CONDITIONS = ("none", *COLOUR_CONDITIONS, "wide_fork", "offset_start", "push", "push_strong")
+# -- Stress conditions (Step 9 SPEC §8.1, world v2 SPEC §12.2) -------------------------------
+COLOUR_CONDITIONS = ("brown_grass", "light_road", "blue_car", "no_kerb")  # v1 colour Probes
+CONDITIONS = ("none", *COLOUR_CONDITIONS, "wide_fork", "offset_start", "push", "push_strong")  # `--sets v1`
+V2_CONDITIONS = ("none", "heldout_look", "offset_start", "push", "push_strong", "train_tracks", "v1_track",
+                 "wide_fork")  # the v2 robustness default, in report order
+V2_SELECTABLE = V2_CONDITIONS + COLOUR_CONDITIONS  # the v1 colour Probes stay selectable on v2
+WORLDS = ("v1", "v2")
 PUSH_FIRST, PUSH_EVERY, PUSH_TICKS = 60, 60, 8
 PUSH_AMP = {"push": 0.4, "push_strong": 0.5}
 OFFSET_LATERAL_M = (1.0, 1.5)
@@ -38,40 +47,85 @@ MAX_STEPS = 900
 BRANCH_ID = {None: -1, "outer": 0, "inner": 1}
 
 
+def conditions(world: str) -> tuple[str, ...]:
+    """The Stress conditions an Evaluation set of `world` accepts."""
+    if world not in WORLDS:
+        raise ValueError(f"unknown world {world!r}; known: {list(WORLDS)}")
+    return CONDITIONS if world == "v1" else V2_SELECTABLE
+
+
+@dataclass(frozen=True)
+class PublicSpec:
+    """What a Learned Driver may know about an episode (world v2 SPEC §12.1, §18 C28): its seed (noise) and the
+    Instruction. No Direction, Track spec, Look or condition."""
+
+    seed: int
+    instruction: Instruction
+
+
 @dataclass(frozen=True)
 class EpisodeSpec:
+    """One closed-loop episode: seed, Instruction, Direction, Stress condition, and the Track spec and Look it
+    plays on (filled by `closedloop.episode_specs`). `world` "v2" draws Recoverable starts; "v1" keeps Step 9's
+    start rule verbatim (SPEC §12.2, §13). `look` is a `LookSpec`, or a v1 `RenderParams` on the v1 sets."""
+
     seed: int
     instruction: Instruction
     direction: Direction
     condition: str = "none"
+    track_spec: TrackSpec | None = None
+    look: LookSpec | RenderParams | None = None
+    world: str = "v2"
+
+    def public(self) -> PublicSpec:
+        return PublicSpec(self.seed, self.instruction)
 
 
-@lru_cache(maxsize=4)
-def condition_track(condition: str) -> Track:
-    """The Track an episode under `condition` drives on (shared, read-only)."""
-    if condition == "wide_fork":
-        return Track(WIDE_FORK)
-    return Track.default()
+def spec_json(spec: EpisodeSpec) -> dict:
+    """An EpisodeSpec as JSON, with its Track spec and Look (`episodes.jsonl`, SPEC §12.5)."""
+    look = spec.look
+    if isinstance(look, LookSpec):
+        lj = {"kind": "look", **look.to_json()}
+    elif isinstance(look, RenderParams):
+        lj = {"kind": "render_params", **{k: list(v) if isinstance(v, tuple) else v for k, v in look.__dict__.items()}}
+    else:
+        lj = None
+    return {"seed": spec.seed, "instruction": spec.instruction, "direction": spec.direction,
+            "condition": spec.condition, "world": spec.world,
+            "track_spec": None if spec.track_spec is None else spec.track_spec.to_json(), "look": lj}
 
 
-def condition_render_params(spec: EpisodeSpec) -> RenderParams:
-    rp = sample_render_params(spec.seed)
-    return PROBES[spec.condition].apply(rp) if spec.condition in COLOUR_CONDITIONS else rp
+def spec_from_json(d: dict) -> EpisodeSpec:
+    lj = d.get("look")
+    look: LookSpec | RenderParams | None = None
+    if lj is not None:
+        lj = dict(lj)
+        kind = lj.pop("kind")
+        look = LookSpec.from_json(lj) if kind == "look" else RenderParams(
+            **{k: tuple(v) if isinstance(v, list) else v for k, v in lj.items()})
+    ts = d.get("track_spec")
+    return EpisodeSpec(int(d["seed"]), d["instruction"], d["direction"], d.get("condition", "none"),
+                       None if ts is None else TrackSpec.from_json(ts), look, d.get("world", "v2"))
 
 
-def _check_condition(condition: str) -> None:
-    if condition not in CONDITIONS:
-        raise ValueError(f"unknown Stress condition {condition!r}; known: {list(CONDITIONS)}")
+def _check_spec(spec: EpisodeSpec) -> None:
+    if spec.condition not in conditions(spec.world):
+        raise ValueError(f"unknown Stress condition {spec.condition!r} for {spec.world} sets; "
+                         f"known: {list(conditions(spec.world))}")
+    if spec.track_spec is None or spec.look is None:
+        raise ValueError(f"EpisodeSpec {spec.seed} has no Track spec / Look; build it with closedloop.episode_specs")
 
 
 def reset_env(spec: EpisodeSpec, max_steps: int = MAX_STEPS) -> tuple[CarEnv, State, Info]:
-    """A fresh env for `spec`, reset with its Track, colours and start rule (SPEC §3.2, §8.1)."""
-    _check_condition(spec.condition)
-    env = CarEnv(track=condition_track(spec.condition), max_steps=max_steps)
-    rp = condition_render_params(spec)
+    """A fresh env for `spec`, reset on its Track and Look with its start rule (Step 9 SPEC §3.2, §8.1; world v2
+    SPEC §12.2): v2 starts are Recoverable, and a v2 offset start must pass `recoverable` too."""
+    _check_spec(spec)
+    track = Track.of(spec.track_spec)
+    env = CarEnv(track=track, look=spec.look, max_steps=max_steps)
+    accept = recoverable(track) if spec.world == "v2" else None
     base = start_spec(spec.instruction, spec.direction)
     if spec.condition != "offset_start":
-        state, info = env.reset(spec.seed, base, look=rp)
+        state, info = env.reset(spec.seed, base, accept=accept)
         return env, state, info
     rng = np.random.default_rng([spec.seed, 5])
     for _ in range(OFFSET_TRIES):
@@ -83,8 +137,10 @@ def reset_env(spec: EpisodeSpec, max_steps: int = MAX_STEPS) -> tuple[CarEnv, St
         sp = StartSpec(direction=spec.direction, route=route, station_m=station, lateral_m=lateral,
                        heading_offset=heading, speed=speed)
         try:
-            state, info = env.reset(spec.seed, sp, look=rp)
+            state, info = env.reset(spec.seed, sp)
         except ValueError:
+            continue
+        if accept is not None and not accept(state, info.direction):
             continue
         return env, state, info
     raise RuntimeError(f"no valid offset start for seed {spec.seed} after {OFFSET_TRIES} tries")
@@ -113,22 +169,31 @@ class Push:
         return out
 
 
-# -- Driver protocol (SPEC §4.1) ------------------------------------------------------------
+# -- Driver protocol (Step 9 SPEC §4.1, world v2 SPEC §12.1) --------------------------------
+Privileged = tuple[list[State], list[Info]]
+
+
 class Driver(Protocol):
     name: str
-    needs_frames: bool
+    privileged: bool  # True: receives States / Infos (Expert, Saboteurs, LegacyPolicy); False: a Learned Driver
+    needs_frames: bool  # False: `run_episodes` builds no Observations (obs = None)
 
-    def reset(self, specs: list[EpisodeSpec], envs: list[CarEnv], states: list[State], infos: list[Info]) -> None: ...
+    def reset(self, specs: list[EpisodeSpec] | list[PublicSpec], envs: list[CarEnv] | None,
+              states: list[State] | None, infos: list[Info] | None, observers: list[Observer]) -> None:
+        """A privileged Driver gets the EpisodeSpecs, envs, start States and Infos; a Learned Driver gets
+        `PublicSpec`s and None for the rest."""
+        ...
 
-    def act(self, rows: list[int], frames: np.ndarray | None, states: list[State], infos: list[Info]) -> np.ndarray:
-        """rows: indices into the reset() lists of the running episodes, increasing; states/infos aligned with
-        rows. Returns float (len(rows), 2), one Action per running episode."""
+    def act(self, rows: list[int], tick: int, obs: Observation | None, privileged: Privileged | None) -> np.ndarray:
+        """rows: indices into the reset() lists of the running episodes, increasing; `obs` (B = len(rows)) and
+        `privileged` = (States, Infos) aligned with rows. Returns float (len(rows), 2), one Action per row."""
         ...
 
 
-# -- the expert and the Saboteurs (SPEC §4.3) -----------------------------------------------
+# -- the expert and the Saboteurs (Step 9 SPEC §4.3, world v2 SPEC §12.3) ---------------------
 CLEAN = ExpertParams(burst_peak=0.0)
 SABOTEURS = ("zero-steer", "averaged-fork", "slow", "wrong-branch", "always-outer")
+SLOW_V_CAP = {"v1": 5.0, "v2": 4.5}  # §18 C14: v_cap 5 misses the Pace bar by only 0.006 on generated Tracks
 OPPOSITE: dict[str, Instruction] = {"outer": "inner", "inner": "outer", "any": "any"}
 
 
@@ -136,6 +201,7 @@ class ExpertDriver:
     """The scripted Expert as a Driver; the clean one (`burst_peak = 0`) is the reference row."""
 
     needs_frames = False
+    privileged = True
 
     def __init__(self, params: ExpertParams = CLEAN, name: str = "expert") -> None:
         self.params = params
@@ -145,18 +211,22 @@ class ExpertDriver:
     def _told(self, spec: EpisodeSpec) -> Instruction:
         return spec.instruction
 
-    def reset(self, specs, envs, states, infos) -> None:
+    def _params(self, spec: EpisodeSpec) -> ExpertParams:
+        return self.params
+
+    def reset(self, specs, envs, states, infos, observers=None) -> None:
         self.specs = list(specs)
         self.experts = []
         for sp, env, s, i in zip(specs, envs, states, infos):
-            ex = Expert(env.track, self._told(sp), self.params)
+            ex = Expert(env.track, self._told(sp), self._params(sp))
             ex.reset(sp.seed, s, i)
             self.experts.append(ex)
 
     def _override(self, j: int, state: State, info: Info, a: tuple[float, float]) -> tuple[float, float]:
         return a
 
-    def act(self, rows, frames, states, infos) -> np.ndarray:
+    def act(self, rows, tick, obs, privileged) -> np.ndarray:
+        states, infos = privileged
         out = np.empty((len(rows), 2))
         for r, (j, s, i) in enumerate(zip(rows, states, infos)):
             a = self.experts[j].act(s, i).executed  # every Tick: advances the coin and plan state
@@ -165,14 +235,16 @@ class ExpertDriver:
 
 
 class SaboteurDriver(ExpertDriver):
-    """The clean expert with one defect; each must fail its gate(s) (SPEC §4.3, §6)."""
+    """The clean expert with one defect; each must fail its gate(s) (Step 9 SPEC §4.3, §6; world v2 §16 check 2)."""
 
     def __init__(self, kind: str) -> None:
         if kind not in SABOTEURS:
             raise ValueError(f"unknown Saboteur {kind!r}; known: {list(SABOTEURS)}")
-        params = {"slow": replace(CLEAN, v_cap=5.0), "always-outer": replace(CLEAN, p_outer=1.0)}.get(kind, CLEAN)
-        super().__init__(params, name=f"saboteur:{kind}")
+        super().__init__(replace(CLEAN, p_outer=1.0) if kind == "always-outer" else CLEAN, name=f"saboteur:{kind}")
         self.kind = kind
+
+    def _params(self, spec: EpisodeSpec) -> ExpertParams:
+        return replace(self.params, v_cap=SLOW_V_CAP[spec.world]) if self.kind == "slow" else self.params
 
     def _told(self, spec: EpisodeSpec) -> Instruction:
         return OPPOSITE[spec.instruction] if self.kind == "wrong-branch" else spec.instruction
@@ -235,17 +307,16 @@ def select_chunk(cands: np.ndarray, prev: np.ndarray | None, execute_k: int, sel
 class PolicyDriver:
     """A Policy executing `execute_k` actions of a selected Chunk per replan; never averages Chunks.
 
-    Until the closed loop keeps an `Observer` per episode (world v2 slice 10), it drives `LegacyPolicy`s only:
-    the current Frame stands in for all three observed Frames, which a LegacyPolicy ignores but the last."""
+    It reads the Observation only. Wrapping a `LegacyPolicy` (`wam-v1`) it is a privileged Driver: it also reads
+    the true States' features from `privileged`, and reports label it "privileged (legacy State input)"."""
 
     needs_frames = True
 
     def __init__(self, policy, scheme: Scheme = DEFAULT_SCHEME, *, batch: int = 24, name: str | None = None,
                  keep_candidates: bool = False, imagine: bool = False) -> None:
-        if not getattr(policy, "legacy", False):
-            raise NotImplementedError("closed loop for a Policy on the Observation needs per-episode Observers "
-                                      "(world v2 slice 10); only LegacyPolicy drives here for now")
         self.policy = policy
+        self.legacy = bool(getattr(policy, "legacy", False))
+        self.privileged = bool(getattr(policy, "privileged", False))
         self.horizon = int(policy.horizon)
         if scheme.execute_k > self.horizon:
             raise ValueError(f"execute_k {scheme.execute_k} exceeds the Policy's horizon {self.horizon}")
@@ -261,9 +332,9 @@ class PolicyDriver:
         self.last_candidates: dict[int, np.ndarray] = {}
         self.last_latents: dict[int, object] = {}
 
-    def reset(self, specs, envs, states, infos) -> None:
+    def reset(self, specs, envs, states, infos, observers=None) -> None:
         n = len(specs)
-        self.specs = list(specs)
+        self.seeds = [int(sp.seed) for sp in specs]
         self.queue: list[list[np.ndarray]] = [[] for _ in range(n)]
         self.prev: list[np.ndarray | None] = [None] * n
 
@@ -281,20 +352,21 @@ class PolicyDriver:
                 xs_a.append(a)
         return (None if xs_z[0] is None else torch.cat(xs_z)), torch.cat(xs_a)
 
-    def _sample(self, frames: np.ndarray, feats: np.ndarray, instr: list[str], seeds: list[int], tick: int):
-        from .policy import instruction_ids
-
+    def _sample(self, obs: Observation, feats: np.ndarray | None, seeds: list[int], tick: int):
         sc = self.scheme
-        B = len(frames)
-        obs = Observation(np.broadcast_to(frames[:, None], (B, len(OBS_OFFSETS), *frames.shape[1:])),
-                          np.zeros(B, np.float32), instruction_ids(instr, B))
-        kw = dict(state_features=feats, n_samples=sc.n_samples, n_steps=sc.n_steps, cfg_action=sc.cfg_action,
-                  cfg_video=sc.cfg_video, return_latents=self.imagine)
+        kw = dict(n_samples=sc.n_samples, n_steps=sc.n_steps, cfg_action=sc.cfg_action, cfg_video=sc.cfg_video,
+                  return_latents=self.imagine)
+        if self.legacy:
+            kw["state_features"] = feats
         if self.regression:
             return self.policy.act(obs, seed=0, **kw)
         return self.policy.act(obs, noise=self._noise(seeds, tick), **kw)
 
-    def act(self, rows, frames, states, infos) -> np.ndarray:
+    def act(self, rows, tick, obs, privileged) -> np.ndarray:
+        if obs is None:
+            raise ValueError(f"{self.name}: a PolicyDriver needs Observations")
+        if self.legacy and privileged is None:
+            raise ValueError(f"{self.name}: a LegacyPolicy needs the privileged States")
         sc, H, n = self.scheme, self.horizon, len(rows)
         replanned = np.zeros(n, bool)
         selected = np.full(n, -1, np.int64)
@@ -305,10 +377,10 @@ class PolicyDriver:
         for b0 in range(0, len(need), max(1, self.batch)):
             sub = need[b0:b0 + max(1, self.batch)]
             js = [rows[r] for r in sub]
-            tick = int(infos[sub[0]].steps)
+            o = Observation(obs.frames[sub], obs.speed[sub], obs.instruction[sub])
+            feats = np.stack([privileged[0][r].features() for r in sub]) if self.legacy else None
             t0 = time.perf_counter()
-            res = self._sample(frames[sub], np.stack([states[r].features() for r in sub]),
-                               [self.specs[j].instruction for j in js], [self.specs[j].seed for j in js], tick)
+            res = self._sample(o, feats, [self.seeds[j] for j in js], int(tick))
             ms = 1000 * (time.perf_counter() - t0) / len(sub)
             for row, (r, j) in enumerate(zip(sub, js)):
                 cands = res.actions[row]
@@ -327,7 +399,7 @@ class PolicyDriver:
         return out
 
 
-# -- episodes (SPEC §4.4) -------------------------------------------------------------------
+# -- episodes (Step 9 SPEC §4.4, world v2 SPEC §12.5) ----------------------------------------
 @dataclass
 class EpisodeRecord:
     spec: EpisodeSpec
@@ -343,13 +415,19 @@ class EpisodeRecord:
     v: np.ndarray
     branch: np.ndarray  # (steps + 1,) int8: −1 / 0 outer / 1 inner
     station_m: np.ndarray  # (steps + 1,)
+    lateral_m: np.ndarray  # (steps + 1,) at the nearest Route's projection, + = right of the episode's Direction
+    rel_heading: np.ndarray  # (steps + 1,) rad, θ − travel tangent at the projection, wrapped
+    curvature: np.ndarray  # (steps + 1,) 1/m at the projection, + = turning right of travel (0 on straights)
     action_driver: np.ndarray  # (steps, 2)
     action_exec: np.ndarray  # (steps, 2), after a Push
-    dist_m: np.ndarray  # (steps,) distance to the centreline after the step
+    dist_m: np.ndarray  # (steps,) distance to the centreline after the step (= |lateral_m[1:]|)
     expert_steer: np.ndarray  # (steps,) shadow expert's clean steer in the visited State (NaN without one)
     selected: np.ndarray  # (steps,) sample index of a replan, −1 when none
     dist0_m: float  # distance to the centreline of the start State
-    replans: list[tuple[int, np.ndarray]] = field(default_factory=list)  # (tick, selected Chunk's steer (H,))
+    progress_m: float  # the last Info.progress_m (a crashed episode: progress before the Crash)
+    # (tick, selected Chunk's steer (H,), counterfactual Fork references (2, H) | None); references only for
+    # replans 1 … min(MAX_ENTRY, H) Ticks before a Fork entry (world v2 SPEC §12.4)
+    replans: list[tuple[int, np.ndarray, np.ndarray | None]] = field(default_factory=list)
     wall_s: float = 0.0
     ms_per_replan: float | None = None
 
@@ -358,46 +436,106 @@ class EpisodeRecord:
         return len(self.dist_m)
 
     @property
+    def track_spec(self) -> TrackSpec | None:
+        return self.spec.track_spec
+
+    @property
+    def look(self) -> LookSpec | RenderParams | None:
+        return self.spec.look
+
+    @property
     def dist_state(self) -> np.ndarray:
         """(steps + 1,) distance to the centreline of the State at each Tick."""
         return np.concatenate([[self.dist0_m], self.dist_m])
 
 
+def entries(branch: np.ndarray) -> list[int]:
+    """Ticks te at which the State enters the fork section (branch[te] ≠ −1, branch[te−1] = −1)."""
+    b = np.asarray(branch)
+    return [int(t) for t in np.nonzero((b[1:] != -1) & (b[:-1] == -1))[0] + 1]
+
+
+def attach_fork_references(rec: EpisodeRecord, track: Track) -> None:
+    """Fill the counterfactual Fork references (`toycar.expert.fork_reference` from that Tick's true State) of
+    every replan 1 ≤ e ≤ min(MAX_ENTRY, H) Ticks before a Fork entry; other replans keep None (SPEC §12.4)."""
+    from .evaluate import MAX_ENTRY
+
+    if not rec.replans:
+        return
+    H = len(rec.replans[0][1])
+    emax = min(MAX_ENTRY, H)
+    near = {t for te in entries(rec.branch) for t in range(te - emax, te)}
+    out = []
+    for t, steer, ref in rec.replans:
+        if ref is None and t in near:
+            st = State(float(rec.x[t]), float(rec.y[t]), float(rec.theta[t]), float(rec.v[t]))
+            ref = fork_reference(track, st, rec.spec.direction, H)
+        out.append((t, steer, ref))
+    rec.replans = out
+
+
+def relative_track(track: Track, x: np.ndarray, y: np.ndarray, theta: np.ndarray,
+                   direction: Direction) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(lateral, relative heading, curvature) of each pose at the nearest Route's projection, in the episode's
+    Direction (world v2 SPEC §6, §12.5): + = right of travel / turning right."""
+    sgn = 1.0 if direction == "cw" else -1.0
+    n = len(x)
+    lat, head, curv = np.empty(n), np.empty(n), np.empty(n)
+    for i in range(n):
+        name, proj = track.nearest(float(x[i]), float(y[i]))
+        route = track.route(name)
+        _, _, tangent = route.pose_at(proj.station_m)
+        lat[i] = sgn * proj.lateral_m
+        head[i] = wrap(float(theta[i]) - (tangent if sgn > 0 else tangent + math.pi))
+        curv[i] = sgn * route.curvature_at(proj.station_m)
+    return lat, head, curv
+
+
 def run_episodes(driver: Driver, specs: Sequence[EpisodeSpec], *, batch: int = 24, shadow_expert: bool = True,
                  progress: Callable[[int, int], None] | None = None, max_steps: int = MAX_STEPS) -> list[EpisodeRecord]:
-    """Play `specs` in lockstep with `driver`; one record per spec, in order (SPEC §4.4)."""
+    """Play `specs` in lockstep with `driver`; one record per spec, in order (Step 9 SPEC §4.4, world v2 §12.1)."""
     specs = list(specs)
     n = len(specs)
     if n == 0:
         return []
     if hasattr(driver, "batch"):
         driver.batch = batch
-    envs, states, infos, pushes, shadows = [], [], [], [], []
+    privileged = bool(getattr(driver, "privileged", False))
+    frames = bool(getattr(driver, "needs_frames", True))
+    envs, states, infos, pushes, shadows, observers = [], [], [], [], [], []
     for sp in specs:
         env, s, i = reset_env(sp, max_steps)
         envs.append(env), states.append(s), infos.append([i]), pushes.append(Push(sp))
+        ob = Observer(env.resolution)
+        if frames:
+            ob.reset(env.track, env.look, s, i.direction, sp.instruction, sp.seed)
+        observers.append(ob)
         if shadow_expert:
             ex = Expert(env.track, sp.instruction, CLEAN)
             ex.reset(sp.seed, s, i)
             shadows.append(ex)
-    driver.reset(specs, envs, states, [i[-1] for i in infos])
+    if privileged:
+        driver.reset(specs, envs, list(states), [i[-1] for i in infos], observers)
+    else:
+        driver.reset([sp.public() for sp in specs], None, None, None, observers)
     logs = [{"st": [states[j]], "ad": [], "ae": [], "dist": [], "ex": [], "sel": [], "replans": [], "ms": []}
             for j in range(n)]
     walls = [0.0] * n
     alive = list(range(n))
     done = 0
+    tick = 0
     while alive:
         t0 = time.perf_counter()
-        frames = np.stack([envs[j].render() for j in alive]) if driver.needs_frames else None
-        acts = np.asarray(driver.act(list(alive), frames, [states[j] for j in alive], [infos[j][-1] for j in alive]),
-                          dtype=np.float64)
+        obs = Observation.stack([observers[j].observation() for j in alive]) if frames else None
+        priv = ([states[j] for j in alive], [infos[j][-1] for j in alive]) if privileged else None
+        acts = np.asarray(driver.act(list(alive), tick, obs, priv), dtype=np.float64)
         if acts.shape != (len(alive), 2):
             raise ValueError(f"{driver.name}: act returned shape {acts.shape}, want ({len(alive)}, 2)")
         diag = getattr(driver, "last_diag", None) or {}
         finished = []
         for r, j in enumerate(alive):
             s, info = states[j], infos[j][-1]
-            tick = info.steps
+            assert info.steps == tick, (info.steps, tick)
             lg = logs[j]
             lg["ex"].append(shadows[j].act(s, info).clean[0] if shadow_expert else math.nan)
             a_drv = acts[r]
@@ -405,13 +543,15 @@ def run_episodes(driver: Driver, specs: Sequence[EpisodeSpec], *, batch: int = 2
             res = envs[j].step((float(a_exe[0]), float(a_exe[1])))
             states[j] = res.state
             infos[j].append(res.info)
+            if frames:
+                observers[j].step(res.state)
             lg["st"].append(res.state)
             lg["ad"].append(a_drv)
             lg["ae"].append(a_exe)
             lg["dist"].append(envs[j].track.distance_to_centerline(res.state.x, res.state.y))
             if "replanned" in diag and diag["replanned"][r]:
                 lg["sel"].append(int(diag["selected"][r]))
-                lg["replans"].append((tick, np.array(diag["chunk_steer"][r])))
+                lg["replans"].append((tick, np.array(diag["chunk_steer"][r]), None))
                 lg["ms"].append(float(diag["sample_ms"][r]))
             else:
                 lg["sel"].append(-1)
@@ -425,6 +565,7 @@ def run_episodes(driver: Driver, specs: Sequence[EpisodeSpec], *, batch: int = 2
             done += 1
             if progress is not None:
                 progress(done, n)
+        tick += 1
     return [_record(specs[j], envs[j], infos[j], logs[j], pushes[j], walls[j]) for j in range(n)]
 
 
@@ -435,15 +576,19 @@ def _record(spec: EpisodeSpec, env: CarEnv, infos: list[Info], lg: dict, push: P
     crashed = score.crashed
     st = lg["st"]
     s0 = st[0]
-    return EpisodeRecord(
+    x, y, th = np.array([s.x for s in st]), np.array([s.y for s in st]), np.array([s.theta for s in st])
+    lat, head, curv = relative_track(track, x, y, th, spec.direction)
+    rec = EpisodeRecord(
         spec=spec, score=score, fractional_laps=last.progress_m / track.length_m,
         crash_tick=last.steps if crashed else None, crash_station_m=last.station_m if crashed else None,
         crash_in_section=(last.branch is not None) if crashed else None, push_ticks=list(push.starts),
-        x=np.array([s.x for s in st]), y=np.array([s.y for s in st]), theta=np.array([s.theta for s in st]),
-        v=np.array([s.v for s in st]), branch=np.array([BRANCH_ID[i.branch] for i in infos], np.int8),
-        station_m=np.array([i.station_m for i in infos]),
+        x=x, y=y, theta=th, v=np.array([s.v for s in st]),
+        branch=np.array([BRANCH_ID[i.branch] for i in infos], np.int8),
+        station_m=np.array([i.station_m for i in infos]), lateral_m=lat, rel_heading=head, curvature=curv,
         action_driver=np.array(lg["ad"]).reshape(-1, 2), action_exec=np.array(lg["ae"]).reshape(-1, 2),
         dist_m=np.array(lg["dist"]), expert_steer=np.array(lg["ex"]), selected=np.array(lg["sel"], np.int64),
-        dist0_m=track.distance_to_centerline(s0.x, s0.y), replans=lg["replans"], wall_s=wall,
-        ms_per_replan=float(np.mean(lg["ms"])) if lg["ms"] else None,
+        dist0_m=track.distance_to_centerline(s0.x, s0.y), progress_m=float(last.progress_m),
+        replans=lg["replans"], wall_s=wall, ms_per_replan=float(np.mean(lg["ms"])) if lg["ms"] else None,
     )
+    attach_fork_references(rec, track)
+    return rec
