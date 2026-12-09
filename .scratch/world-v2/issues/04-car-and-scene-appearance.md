@@ -2,7 +2,7 @@
 
 Labels: wayfinder:grilling
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 02-research-random-tracks-and-appearance.md
 Parent: ../MAP.md
 
