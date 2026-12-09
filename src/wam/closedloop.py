@@ -1,15 +1,20 @@
-"""Closed-loop evaluation (Step 9 SPEC, `.scratch/step9-closed-loop/SPEC.md`): Evaluation sets, metrics, gates,
-the verdict for `wam-v1`, sweeps, the robustness report, Run directories and the CLI.
+"""Closed-loop evaluation (Step 9 SPEC, `.scratch/step9-closed-loop/SPEC.md`; world v2 SPEC §12–§13): Evaluation
+sets, metrics, gates, the verdict, sweeps, the robustness report, Run directories and the CLI.
 
-    caffeinate -i uv run python -m wam.closedloop eval <driver> [--name N] [--episodes 120] [scheme overrides]
-                                       [--sweep replan|cfg|samples|steps] [--robustness [COND ...]]
+    caffeinate -i uv run python -m wam.closedloop eval <driver> [--sets v2|v1] [--name N] [--episodes 120]
+                                       [scheme overrides] [--sweep replan|cfg|samples|steps] [--robustness [COND ...]]
                                        [--batch 24] [--device mps|cpu] [--json PATH]
-    uv run python -m wam.closedloop show  <driver> [--set gate|dev|robustness] [--k K] [--instruction I] [--direction D] [--condition C] [--imagine]
+    uv run python -m wam.closedloop show  <driver> [--sets v2|v1] [--set gate|dev|robustness] [--k K] [--instruction I]
+                                       [--direction D] [--condition C] [--imagine]
     uv run python -m wam.closedloop video <run_dir> --episode K [--point P] [--out DIR] [--hires]
 
 `<driver>`: a Checkpoint name or Run directory (a Policy), `expert` (the clean expert) or `saboteur:<name>`.
 Scheme overrides: --execute-k --n-samples --n-steps --cfg-action --cfg-video --select --rho --seed-mode.
-Exit codes: 0 = PASS or no verdict, 1 = FAIL (only a `wam-v1` default-Scheme full gate run), 2 = usage/load error.
+
+`--sets v2` (default): held-out generated Tracks, one per episode, per-episode Looks, Recoverable starts, the Pace
+ratio gate and counterfactual Fork references. `--sets v1`: the Step 9 sets, conditions and gates verbatim (v1 Track,
+v1 colour jitter, laps ≥ 3.5, `slow` at v_cap 5, pooled Fork references from `--data`), for v1 reproduction.
+Exit codes: 0 = PASS or no verdict, 1 = FAIL (a verdict run only), 2 = usage/load error.
 """
 
 from __future__ import annotations
@@ -26,16 +31,20 @@ import time
 import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, replace
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
-from toycar.dataset import CLOSED_LOOP_SEED_BLOCK, COMBINATIONS
+from toycar.dataset import (CLOSED_LOOP_SEED_BLOCK, CLOSED_LOOP_TRACK_BLOCK, COMBINATIONS, LOOK_BLOCKS,
+                            LOOK_SEED_OFFSET, PROBES, TRACK_BLOCKS, sample_render_params)
 from toycar.expert import summarize
+from toycar.look import heldout_probe, probe_look, sample_look, v1_probe
+from toycar.track import V1_TRACK, WIDE_FORK, Track, TrackSpec, draw_track
 
-from .drive import (CONDITIONS, DEFAULT_SCHEME, MAX_STEPS, PUSH_TICKS, SABOTEURS, EpisodeRecord, EpisodeSpec,
-                    ExpertDriver, PolicyDriver, SaboteurDriver, Scheme, condition_render_params, condition_track,
-                    run_episodes)
+from .drive import (COLOUR_CONDITIONS, CONDITIONS, DEFAULT_SCHEME, MAX_STEPS, PUSH_TICKS, SABOTEURS, V2_CONDITIONS,
+                    WORLDS, EpisodeRecord, EpisodeSpec, ExpertDriver, PolicyDriver, SaboteurDriver, Scheme, conditions,
+                    entries, run_episodes, spec_from_json, spec_json)
 from .runs import CHECKPOINTS, _git_info, _new_run_dir, _now, _rel, _sha256, _Tee, data_path
 
 RUNS_DIR = Path("runs/drive")
@@ -43,29 +52,87 @@ DEFAULT_DATA = "data/step3-v1"
 GATED_POLICY = "wam-v1"
 FPS = 15
 
-# -- Evaluation sets (SPEC §3.1) ------------------------------------------------------------
-SETS: dict[str, tuple[int, int]] = {  # name → (first seed, count)
+# -- Evaluation sets (Step 9 SPEC §3.1, world v2 SPEC §12.2) --------------------------------
+SETS: dict[str, tuple[int, int]] = {  # `--sets v1`: name → (first seed, count)
     "dev": (CLOSED_LOOP_SEED_BLOCK + 10_000, 90_000),
     "gate": (CLOSED_LOOP_SEED_BLOCK + 100_000, 120),
     "robustness": (CLOSED_LOOP_SEED_BLOCK + 200_000, 60),
+}
+V2_SETS: dict[str, tuple[int, int, int]] = {  # `--sets v2`: name → (first seed, count, Track sub-block)
+    "dev": (CLOSED_LOOP_SEED_BLOCK + 10_000, 1_000, CLOSED_LOOP_TRACK_BLOCK + 0),
+    "gate": (CLOSED_LOOP_SEED_BLOCK + 100_000, 120, CLOSED_LOOP_TRACK_BLOCK + 100_000_000),
+    "robustness": (CLOSED_LOOP_SEED_BLOCK + 200_000, 60, CLOSED_LOOP_TRACK_BLOCK + 200_000_000),
 }
 GATE_EPISODES = SETS["gate"][1]
 SWEEP_EPISODES = 60
 ROBUSTNESS_EPISODES = SETS["robustness"][1]
 
 
-def episode_specs(set_name: str, n: int, condition: str = "none") -> list[EpisodeSpec]:
-    """Episodes k = 0 … n−1 of an Evaluation set; episode k plays COMBINATIONS[k % 6]."""
-    if set_name not in SETS:
-        raise ValueError(f"unknown Evaluation set {set_name!r}; known: {list(SETS)}")
-    if condition not in CONDITIONS:
-        raise ValueError(f"unknown Stress condition {condition!r}; known: {list(CONDITIONS)}")
-    first, count = SETS[set_name]
+def set_table(world: str) -> dict:
+    if world not in WORLDS:
+        raise ValueError(f"unknown sets {world!r}; known: {list(WORLDS)}")
+    return SETS if world == "v1" else V2_SETS
+
+
+@lru_cache(maxsize=4096)
+def set_track(block: int, k: int) -> TrackSpec:
+    """`draw_track(block, k)`, cached: the robustness conditions share one Track per episode."""
+    return draw_track(block, k)
+
+
+def episode_spec(set_name: str, k: int, condition: str = "none", world: str = "v2") -> EpisodeSpec:
+    """Episode k of an Evaluation set: COMBINATIONS[k % 6], its Track spec and Look (SPEC §12.2).
+
+    v1: the v1 Track (`wide_fork`: WIDE_FORK), v1 colour jitter `sample_render_params(seed)` with a colour Probe on
+    top. v2: Track `draw_track(sub-block, k)`, Look `sample_look(seed + LOOK_SEED_OFFSET)`; the condition changes
+    the Look (`heldout_look`, the v1 colour Probes) or the Track (`train_tracks`, `v1_track`, `wide_fork`)."""
+    table = set_table(world)
+    if set_name not in table:
+        raise ValueError(f"unknown Evaluation set {set_name!r}; known: {list(table)}")
+    if condition not in conditions(world):
+        raise ValueError(f"unknown Stress condition {condition!r} for --sets {world}; known: {list(conditions(world))}")
+    first, count = table[set_name][:2]
+    if not 0 <= k < count:
+        raise ValueError(f"set {set_name!r} has {count} episodes, asked for episode {k}")
+    seed = first + k
+    ins, d = COMBINATIONS[k % len(COMBINATIONS)]
+    if world == "v1":
+        rp = sample_render_params(seed)
+        look = PROBES[condition].apply(rp) if condition in COLOUR_CONDITIONS else rp
+        track = WIDE_FORK if condition == "wide_fork" else V1_TRACK
+        return EpisodeSpec(seed, ins, d, condition, track, look, "v1")
+    look_seed = seed + LOOK_SEED_OFFSET
+    track = {"v1_track": V1_TRACK, "wide_fork": WIDE_FORK}.get(condition)
+    if condition == "train_tracks":
+        track, look = set_track(TRACK_BLOCKS["train"], k), sample_look(LOOK_BLOCKS["train"] + k)
+    else:
+        track = track or set_track(table[set_name][2], k)
+        look = sample_look(look_seed)
+    if condition == "heldout_look":
+        look = probe_look(heldout_probe(look_seed), look, Track.of(track))
+    elif condition in COLOUR_CONDITIONS:
+        look = v1_probe(condition, look)
+    return EpisodeSpec(seed, ins, d, condition, track, look, "v2")
+
+
+def check_count(set_name: str, n: int, condition: str = "none", world: str = "v2") -> None:
+    """Raise ValueError unless n episodes of `set_name` under `condition` exist (a multiple of 6, ≤ the set)."""
+    table = set_table(world)
+    if set_name not in table:
+        raise ValueError(f"unknown Evaluation set {set_name!r}; known: {list(table)}")
+    if condition not in conditions(world):
+        raise ValueError(f"unknown Stress condition {condition!r} for --sets {world}; known: {list(conditions(world))}")
+    count = table[set_name][1]
     if n % len(COMBINATIONS) != 0:
         raise ValueError(f"the number of episodes must be a multiple of {len(COMBINATIONS)}, got {n}")
     if not 0 < n <= count:
         raise ValueError(f"set {set_name!r} has {count} episodes, asked for {n}")
-    return [EpisodeSpec(first + k, *COMBINATIONS[k % len(COMBINATIONS)], condition=condition) for k in range(n)]
+
+
+def episode_specs(set_name: str, n: int, condition: str = "none", world: str = "v2") -> list[EpisodeSpec]:
+    """Episodes k = 0 … n−1 of an Evaluation set; episode k plays COMBINATIONS[k % 6]."""
+    check_count(set_name, n, condition, world)
+    return [episode_spec(set_name, k, condition, world) for k in range(n)]
 
 
 # -- metrics (SPEC §5) ----------------------------------------------------------------------
@@ -88,15 +155,13 @@ def wilson(x: int, n: int, z: float = Z) -> tuple[float, float]:
     return (max(0.0, c - h), min(1.0, c + h))
 
 
-def _entries(branch: np.ndarray) -> list[int]:
-    """Ticks te at which the State enters the fork section (branch[te] ≠ −1, branch[te−1] = −1)."""
-    b = np.asarray(branch)
-    return [int(t) for t in np.nonzero((b[1:] != -1) & (b[:-1] == -1))[0] + 1]
+_entries = entries
 
 
-def fork_flips(records: Sequence[EpisodeRecord], ref: np.ndarray) -> dict:
+def fork_flips(records: Sequence[EpisodeRecord], ref: np.ndarray | None = None) -> dict:
     """Per approach to the Fork: classes of the selected Chunks of replans 1 … min(MAX_ENTRY, H) Ticks before
-    entry; it flips if they disagree (SPEC §5, `replan_variants.fork_flips`)."""
+    entry; it flips if they disagree (Step 9 SPEC §5). `ref`: a pooled (17, 2, H) reference table (`--sets v1`);
+    None classifies each replan against its own counterfactual references (world v2 SPEC §12.4)."""
     from .evaluate import COMMIT_R, MAX_ENTRY, classify
 
     out = {"approaches": 0, "flips": 0, "any_approaches": 0, "any_flips": 0, "classified": 0, "uncommitted": 0}
@@ -104,15 +169,20 @@ def fork_flips(records: Sequence[EpisodeRecord], ref: np.ndarray) -> dict:
         if not r.replans:
             continue
         H = len(r.replans[0][1])
-        emax = min(MAX_ENTRY, H, ref.shape[0] - 1)
+        emax = min(MAX_ENTRY, H) if ref is None else min(MAX_ENTRY, H, ref.shape[0] - 1)
         sign = 1.0 if r.spec.direction == "cw" else -1.0
         for te in _entries(r.branch):
             cls = []
-            for t, steer in r.replans:
+            for t, steer, cf in r.replans:
                 e = te - t
                 if not 1 <= e <= emax:
                     continue
-                r0, r1 = ref[e, 0, :H], ref[e, 1, :H]
+                if ref is None:
+                    if cf is None:
+                        continue
+                    r0, r1 = cf[0, :H], cf[1, :H]
+                else:
+                    r0, r1 = ref[e, 0, :H], ref[e, 1, :H]
                 if np.isnan(r0).any() or np.isnan(r1).any():
                     continue
                 c, rr = classify(np.asarray(steer) * sign, r0, r1)
@@ -206,9 +276,47 @@ def offset_recovery(records: Sequence[EpisodeRecord], reference: Sequence[Episod
     return out
 
 
-def group_metrics(records: Sequence[EpisodeRecord]) -> dict:
+def pace_ratio(records: Sequence[EpisodeRecord], reference: Sequence[EpisodeRecord] | None) -> dict:
+    """Mean over episodes of driver `progress_m` / clean-Expert `progress_m` on the same EpisodeSpec (world v2 SPEC
+    §12.3). A crashed episode counts with the progress it made before the Crash. Episodes whose reference made no
+    progress (≤ 0) are left out and counted; None without a reference."""
+    if reference is None:
+        return {"pace_ratio": None, "pace_n": 0, "pace_excluded": 0}
+    ref = {x.spec: x.progress_m for x in reference}
+    ratios, excluded = [], 0
+    for r in records:
+        e = ref.get(r.spec)
+        if e is None:
+            raise ValueError(f"no clean-Expert reference for episode {r.spec.seed} ({r.spec.condition})")
+        if e <= 0:
+            excluded += 1
+            continue
+        ratios.append(r.progress_m / e)
+    return {"pace_ratio": float(np.mean(ratios)) if ratios else None, "pace_n": len(ratios), "pace_excluded": excluded}
+
+
+ARC_EPS = 1e-9  # |κ| above this: the projection lies on an arc
+
+
+def road_metrics(records: Sequence[EpisodeRecord]) -> dict:
+    """Report-only line metrics over the States after each step (world v2 SPEC §12.5): Outward offset on arcs
+    (−lateral · sign κ, + = outside of the curve), |relative heading| p95 (°) and the signed lateral mean on straights."""
+    lat = np.concatenate([r.lateral_m[1:] for r in records]) if records else np.zeros(0)
+    head = np.concatenate([r.rel_heading[1:] for r in records]) if records else np.zeros(0)
+    curv = np.concatenate([r.curvature[1:] for r in records]) if records else np.zeros(0)
+    arc = np.abs(curv) > ARC_EPS
+    out = -lat[arc] * np.sign(curv[arc])
+    straight = lat[~arc]
+    return {"outward_offset_mean_m": float(out.mean()) if len(out) else None,
+            "outward_offset_p95_m": float(np.percentile(out, 95)) if len(out) else None,
+            "rel_heading_abs_p95_deg": float(np.degrees(np.percentile(np.abs(head), 95))) if len(head) else None,
+            "lateral_straight_mean_m": float(straight.mean()) if len(straight) else None,
+            "arc_ticks": int(arc.sum()), "straight_ticks": int((~arc).sum())}
+
+
+def group_metrics(records: Sequence[EpisodeRecord], reference: Sequence[EpisodeRecord] | None = None) -> dict:
     """The §5 metrics of one group of episodes (the gate inputs with Wilson intervals, outcome, line holding,
-    action error, fork, smoothness, cost)."""
+    action error, fork, smoothness, cost), the Pace ratio against `reference` and the world v2 road metrics."""
     n = len(records)
     scores = [r.score for r in records]
     sm = summarize(scores)
@@ -249,29 +357,34 @@ def group_metrics(records: Sequence[EpisodeRecord]) -> dict:
         "wrong_way_ticks": sum(s.wrong_way_ticks for s in scores),
         "ms_per_replan": float(np.mean(ms)) if ms else None,
         "wall_s": float(sum(r.wall_s for r in records)),
+        **pace_ratio(records, reference),
+        "progress_m_mean": float(np.mean([r.progress_m for r in records])) if n else None,
+        **road_metrics(records),
     }
 
 
 def metrics(records: Sequence[EpisodeRecord], *, ref: np.ndarray | None = None,
-            reference: Sequence[EpisodeRecord] | None = None) -> dict:
-    """§5 metrics in total and per combination, plus the per-episode Crash list, Station histogram, Fork flips
-    (when `ref`, the Fork references, is given) and the Push / offset-start recovery numbers."""
-    out = {"total": group_metrics(records), "combinations": {}}
+            reference: Sequence[EpisodeRecord] | None = None, flips: bool = False) -> dict:
+    """§5 metrics in total and per combination, plus the per-episode Crash list, Station histogram (one Track
+    only), Fork flips (when `flips`: against the pooled table `ref`, or each replan's counterfactual references when
+    `ref` is None) and the Push / offset-start recovery numbers. `reference`: the clean Expert's records on the same
+    EpisodeSpecs, for the Pace ratio and offset-start recovery."""
+    out = {"total": group_metrics(records, reference), "combinations": {}}
     for (ins, d), key in zip(COMBINATIONS, COMBO_KEYS):
         sel = [r for r in records if r.spec.instruction == ins and r.spec.direction == d]
         if sel:
-            out["combinations"][key] = group_metrics(sel)
+            out["combinations"][key] = group_metrics(sel, reference)
     out["crash_list"] = [{"seed": r.spec.seed, "combination": f"{r.spec.instruction}/{r.spec.direction}",
                           "tick": r.crash_tick, "station_m": r.crash_station_m, "in_section": r.crash_in_section}
                          for r in records if r.crash_tick is not None]
-    if records:
-        L = condition_track(records[0].spec.condition).length_m
+    tracks = {r.spec.track_spec for r in records}
+    if records and len(tracks) == 1 and None not in tracks:
+        L = Track.of(next(iter(tracks))).length_m
         edges = np.arange(0.0, L + STATION_BIN_M, STATION_BIN_M)
         h, _ = np.histogram([c["station_m"] for c in out["crash_list"]], bins=edges)
         out["crash_station_hist"] = {"bin_m": STATION_BIN_M, "counts": h.tolist()}
     has_replans = any(r.replans for r in records)
-    no_flips = records and records[0].spec.condition == "wide_fork"
-    out["fork_flips"] = fork_flips(records, ref) if (ref is not None and has_replans and not no_flips) else None
+    out["fork_flips"] = fork_flips(records, ref) if (flips and has_replans) else None
     if any(r.push_ticks for r in records):
         out["push"] = push_recovery(records)
     if records and records[0].spec.condition == "offset_start":
@@ -279,19 +392,28 @@ def metrics(records: Sequence[EpisodeRecord], *, ref: np.ndarray | None = None,
     return out
 
 
-# -- gates and verdict (SPEC §6) ------------------------------------------------------------
-GATES = {
+# -- gates and verdict (Step 9 SPEC §6, world v2 SPEC §12.3) --------------------------------
+V1_GATES = {
     "crashes": {"metric": "crash_rate", "ci": "crash_rate_ci", "max": 0.05},
     "laps": {"metric": "frac_laps_mean", "ci": None, "min": 3.5},
     "followed": {"metric": "instruction_followed_rate", "ci": "instruction_followed_ci", "min": 0.95},
     "balance": {"metric": "outer_fraction", "ci": "outer_fraction_ci", "min": 0.30, "max": 0.70},
 }
+V2_GATES = {
+    "crashes": V1_GATES["crashes"],
+    "pace": {"metric": "pace_ratio", "ci": None, "min": 0.85},
+    "followed": V1_GATES["followed"],
+    "balance": V1_GATES["balance"],
+}
+GATES = V2_GATES
+RATE_GATES = ("crashes", "followed", "balance")
 
 
-def gates(total: Mapping) -> dict:
-    """The four gates on a group's metrics; thresholds inclusive, `outer_fraction = None` fails balance."""
+def gates(total: Mapping, world: str = "v2") -> dict:
+    """The four gates on a group's metrics; thresholds inclusive; a None value (no `any` Passage, no Pace
+    reference) fails. v2: crashes, Pace ratio, followed, balance; v1: laps ≥ 3.5 in place of Pace."""
     out = {}
-    for name, g in GATES.items():
+    for name, g in (V1_GATES if world == "v1" else V2_GATES).items():
         v = total.get(g["metric"])
         ok = v is not None and v >= g.get("min", -math.inf) and v <= g.get("max", math.inf)
         out[name] = {"value": v, "ci": total.get(g["ci"]) if g["ci"] else None, "pass": bool(ok),
@@ -300,9 +422,10 @@ def gates(total: Mapping) -> dict:
 
 
 def verdict(gate_table: Mapping, *, driver: str, is_policy: bool, scheme: Scheme | None, set_name: str, n: int,
-            condition: str = "none", mode: str = "gate") -> tuple[str | None, str | None]:
-    """(PASS | FAIL, None) for a full default-Scheme gate run of `wam-v1`, else (None, reason)."""
-    if not (is_policy and driver == GATED_POLICY):
+            condition: str = "none", mode: str = "gate", world: str = "v2") -> tuple[str | None, str | None]:
+    """(PASS | FAIL, None) for a default-Scheme full gate run with no condition of any Policy Driver (v2) or of
+    `wam-v1` (`--sets v1`, Step 9's rule; §18 C15), else (None, reason)."""
+    if not is_policy or (world == "v1" and driver != GATED_POLICY):
         return None, "not gated"
     if scheme != DEFAULT_SCHEME:
         return None, "non-default scheme"
@@ -352,14 +475,14 @@ def default_device() -> str:
 
 # -- Run directory (SPEC §9) ----------------------------------------------------------------
 TICK_FIELDS = ("action_driver", "action_exec", "dist_m", "expert_steer", "selected")
-STATE_FIELDS = ("x", "y", "theta", "v", "branch", "station_m")
+STATE_FIELDS = ("x", "y", "theta", "v", "branch", "station_m", "lateral_m", "rel_heading", "curvature")
 
 
 def episode_line(r: EpisodeRecord, *, index: int, driver: str, role: str, point: str, k: int) -> dict:
     sc = asdict(r.score)
     sc["passages"] = list(sc["passages"])
-    line = {"index": index, "driver": driver, "role": role, "point": point, "k": k, "spec": asdict(r.spec),
-            "score": sc, "fractional_laps": r.fractional_laps, "crash_tick": r.crash_tick,
+    line = {"index": index, "driver": driver, "role": role, "point": point, "k": k, "spec": spec_json(r.spec),
+            "score": sc, "fractional_laps": r.fractional_laps, "progress_m": r.progress_m, "crash_tick": r.crash_tick,
             "crash_station_m": r.crash_station_m, "crash_in_section": r.crash_in_section,
             "push_ticks": r.push_ticks, "steps": r.steps, "wall_s": r.wall_s, "ms_per_replan": r.ms_per_replan}
     if r.push_ticks:
@@ -377,9 +500,11 @@ def save_ticks(path: Path, records: Sequence[EpisodeRecord]) -> None:
     arrays["offsets"] = np.cumsum([0] + [r.steps for r in records])[:-1].astype(np.int64)
     arrays["offsets_state"] = np.cumsum([0] + [r.steps + 1 for r in records])[:-1].astype(np.int64)
     H = max((len(r.replans[0][1]) for r in records if r.replans), default=0)
-    reps = [(t, s) for r in records for t, s in r.replans]
-    arrays["replan_tick"] = np.array([t for t, _ in reps], np.int64)
-    arrays["replan_steer"] = np.array([s for _, s in reps], np.float64).reshape(len(reps), H)
+    reps = [x for r in records for x in r.replans]
+    arrays["replan_tick"] = np.array([x[0] for x in reps], np.int64)
+    arrays["replan_steer"] = np.array([x[1] for x in reps], np.float64).reshape(len(reps), H)
+    arrays["replan_ref"] = np.array([np.full((2, H), np.nan) if x[2] is None else x[2] for x in reps],
+                                    np.float64).reshape(len(reps), 2, H)  # counterfactual Fork references
     arrays["offsets_replan"] = np.cumsum([0] + [len(r.replans) for r in records])[:-1].astype(np.int64)
     arrays["dist0_m"] = np.array([r.dist0_m for r in records])
     np.savez_compressed(path, **arrays)
@@ -410,23 +535,30 @@ def gate_table_md(row: Mapping, ref_row: Mapping | None) -> list[str]:
     g, rg = row["gates"], (ref_row or {}).get("gates")
     lines = ["| Gate | Value | 95 % CI | Threshold | Pass | Expert | Δ vs expert |", "|---|---|---|---|---|---|---|"]
     for name, x in g.items():
-        is_rate = name != "laps"
-        fmt = _pct if is_rate else _f
+        is_rate = name in RATE_GATES
+        fmt = _pct if is_rate else (lambda v: _f(v, "{:.3f}")) if name == "pace" else _f
         thr = (f"≤ {fmt(x['max'])}" if "min" not in x else f"≥ {fmt(x['min'])}" if "max" not in x
                else f"{fmt(x['min'])} … {fmt(x['max'])}")
         e = rg[name]["value"] if rg else None
         d = (x["value"] - e) if (x["value"] is not None and e is not None) else None
-        dd = _f(None if d is None else (100 * d if is_rate else d), "{:+.1f} pp" if is_rate else "{:+.2f}")
+        dd = _f(None if d is None else (100 * d if is_rate else d),
+                "{:+.1f} pp" if is_rate else "{:+.3f}" if name == "pace" else "{:+.2f}")
         lines.append(f"| {name} | {fmt(x['value'])} | {_ci(x['ci'])} | {thr} | {'PASS' if x['pass'] else 'FAIL'} "
                      f"| {fmt(e)} | {dd} |")
+    t = row["metrics"]["total"]
+    if "pace" in g:
+        lines.append(f"\nFractional laps {_f(t['frac_laps_mean'])} (report-only on the v2 sets)")
+    else:
+        lines.append(f"\nPace ratio {_f(t.get('pace_ratio'), '{:.3f}')} (report-only on `--sets v1`)")
     return lines
 
 
 def combo_table_md(m: Mapping) -> list[str]:
-    lines = ["| Combination | Episodes | Crash | Frac. laps | Followed | Outer | Wrong passages | Island crashes "
-             "| Dist mean / p95 (m) |", "|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| Combination | Episodes | Crash | Pace | Frac. laps | Followed | Outer | Wrong passages "
+             "| Island crashes | Dist mean / p95 (m) |", "|---|---|---|---|---|---|---|---|---|---|"]
     for key, c in list(m["combinations"].items()) + [("total", m["total"])]:
-        lines.append(f"| {key} | {c['episodes']} | {_pct(c['crash_rate'])} | {_f(c['frac_laps_mean'])} "
+        lines.append(f"| {key} | {c['episodes']} | {_pct(c['crash_rate'])} | {_f(c.get('pace_ratio'), '{:.3f}')} "
+                     f"| {_f(c['frac_laps_mean'])} "
                      f"| {_pct(c['instruction_followed_rate'])} | {_f(c['outer_fraction'])} | {c['wrong_passages']} "
                      f"| {c['island_crashes']} | {_f(c['dist_mean_m'])} / {_f(c['dist_p95_m'])} |")
     return lines
@@ -439,6 +571,11 @@ def detail_md(m: Mapping) -> list[str]:
              f"Fractional laps of non-crashed {_f(t['frac_laps_noncrashed'])}, lap time {_f(t['lap_time_s'], '{:.1f} s')}",
              f"- Line holding: dist mean {_f(t['dist_mean_m'])} m, p95 {_f(t['dist_p95_m'])} m, "
              f"max {_f(t['dist_max_m'])} m",
+             f"- Road: Outward offset on arcs mean {_f(t.get('outward_offset_mean_m'))} m, "
+             f"p95 {_f(t.get('outward_offset_p95_m'))} m; |relative heading| p95 "
+             f"{_f(t.get('rel_heading_abs_p95_deg'), '{:.1f}')}°; lateral mean on straights "
+             f"{_f(t.get('lateral_straight_mean_m'), '{:+.3f}')} m; Pace ratio {_f(t.get('pace_ratio'), '{:.3f}')} "
+             f"(n {t.get('pace_n', 0)}, excluded {t.get('pace_excluded', 0)})",
              "- Steer error vs shadow expert (RMSE): " + ", ".join(
                  f"{k} m {_f(v['rmse'], '{:.3f}')} (n {v['n']})" for k, v in ae.items()),
              f"- Smoothness: mean |Δ steer| {_f(t['steer_change_mean'], '{:.3f}')} per Tick, "
@@ -474,27 +611,29 @@ def print_console(row: Mapping, ref_row: Mapping | None) -> None:
     print()
     print("\n".join(combo_table_md(row["metrics"])))
     if row.get("verdict"):
-        print(f"\nverdict: {row['verdict']}")
+        print(f"\nverdict: {row['verdict']}" + (f" — {row['label']}" if row.get("label") else ""))
     else:
         print(f"\nno verdict: {row['no_verdict_reason']}")
 
 
 def report_md(cfg: Mapping, rows: Sequence[Mapping]) -> str:
     out = [f"# Closed-loop evaluation: {cfg['driver']} ({cfg['mode']})", "",
-           f"Set `{cfg['set']}`, {cfg['episodes']} episodes per point, conditions {', '.join(cfg['conditions'])}; "
+           (f"**{cfg['label']}**\n\n" if cfg.get("label") else "")
+           + f"Sets `{cfg.get('sets', 'v1')}`, set `{cfg['set']}`, {cfg['episodes']} episodes per point, "
+           f"conditions {', '.join(cfg['conditions'])}; "
            + (f"Scheme `{cfg['scheme']}`" if cfg["scheme"] else "no Scheme (not a Policy)") + f"; created {cfg['created']}.",
            ""]
     refs = {(r["point"], r["condition"]): r for r in rows if r["role"] == "reference"}
     mains = [r for r in rows if r["role"] == "driver"]
     base = next((r for r in mains if r["condition"] == "none"), None)
     if cfg["mode"].startswith("sweep") or cfg["mode"] == "robustness":
-        out += ["## Overview", "", "| Point | Crash | Frac. laps | Followed | Outer | Fork flips | ms/replan |"
+        out += ["## Overview", "", "| Point | Crash | Pace | Frac. laps | Followed | Outer | Fork flips | ms/replan |"
                 + (" Δ crash vs none | Δ frac. laps vs none |" if cfg["mode"] == "robustness" else ""),
-                "|---|---|---|---|---|---|---|" + ("---|---|" if cfg["mode"] == "robustness" else "")]
+                "|---|---|---|---|---|---|---|---|" + ("---|---|" if cfg["mode"] == "robustness" else "")]
         for r in mains + [x for x in rows if x["role"] == "reference"]:
             t, ff = r["metrics"]["total"], r["metrics"].get("fork_flips")
             line = (f"| {r['driver'] if r['role'] == 'reference' else ''} {r['point']} | {_pct(t['crash_rate'])} "
-                    f"| {_f(t['frac_laps_mean'])} | {_pct(t['instruction_followed_rate'])} | {_f(t['outer_fraction'])} "
+                    f"| {_f(t.get('pace_ratio'), '{:.3f}')} | {_f(t['frac_laps_mean'])} | {_pct(t['instruction_followed_rate'])} | {_f(t['outer_fraction'])} "
                     f"| {'n/a' if not ff else str(ff['flips']) + '/' + str(ff['approaches'])} "
                     f"| {_f(t['ms_per_replan'], '{:.1f}')} |")
             if cfg["mode"] == "robustness":
@@ -514,7 +653,7 @@ def report_md(cfg: Mapping, rows: Sequence[Mapping]) -> str:
         head = f"## {r['driver']} — {r['point']}" + (" (reference)" if r["role"] == "reference" else "")
         out += [head, ""]
         if r.get("verdict"):
-            out += [f"**Verdict: {r['verdict']}**", ""]
+            out += [f"**Verdict: {r['verdict']}**" + (f" ({r['label']})" if r.get("label") else ""), ""]
         else:
             out += [f"No verdict: {r['no_verdict_reason']}" + (" (gates report-only)" if cfg["mode"] == "robustness"
                                                                  else ""), ""]
@@ -559,6 +698,7 @@ def _progress(label: str):
 
 
 def cmd_eval(a) -> int:
+    world = a.sets
     try:
         scheme = _scheme_from(a)
     except ValueError as exc:
@@ -567,10 +707,12 @@ def cmd_eval(a) -> int:
     if a.sweep and a.robustness is not None:
         print("--sweep and --robustness are mutually exclusive", file=sys.stderr)
         return 2
-    conds = list(CONDITIONS) if a.robustness == [] else (a.robustness or ["none"])
-    bad = [c for c in conds if c not in CONDITIONS]
+    default_conds = list(CONDITIONS) if world == "v1" else list(V2_CONDITIONS)
+    conds = default_conds if a.robustness == [] else (a.robustness or ["none"])
+    bad = [c for c in conds if c not in conditions(world)]
     if bad:
-        print(f"unknown Stress condition(s) {bad}; known: {list(CONDITIONS)}", file=sys.stderr)
+        print(f"unknown Stress condition(s) {bad} for --sets {world}; known: {list(conditions(world))}",
+              file=sys.stderr)
         return 2
     if a.sweep:
         mode, set_name, n = f"sweep:{a.sweep}", "dev", SWEEP_EPISODES
@@ -581,7 +723,7 @@ def cmd_eval(a) -> int:
     if a.episodes_override is not None:  # hidden: tests and smoke runs shorten sweeps / robustness
         n = a.episodes_override
     try:
-        episode_specs(set_name, n)
+        check_count(set_name, n, world=world)
     except ValueError as exc:
         print(f"--episodes: {exc}", file=sys.stderr)
         return 2
@@ -609,7 +751,10 @@ def cmd_eval(a) -> int:
         points = [("default", scheme, "none")]
 
     dname = driver.name if is_policy else a.driver
+    label = getattr(pol, "label", None) if is_policy and getattr(pol, "privileged", False) else None
     name = a.name or _safe(dname) + (f"-sweep-{a.sweep}" if a.sweep else "-robustness" if mode == "robustness" else "")
+    if world == "v1":
+        name += "-v1sets"
     run = _new_run_dir(a.runs, name)
     commit, dirty = _git_info()
     cfg = {"driver": dname, "driver_kind": "policy" if is_policy else ("saboteur" if a.driver.startswith("saboteur:")
@@ -617,8 +762,9 @@ def cmd_eval(a) -> int:
            "target": a.driver if not is_policy else (pol.name or _rel(a.driver)),
            "checkpoint": pol.name if is_policy else None,
            "card_sha256": _sha256(Path(pol.source) / "card.json") if is_policy and pol.card is not None else None,
+           "privileged": bool(getattr(driver, "privileged", False)), "label": label, "sets": world,
            "scheme": asdict(scheme) if is_policy else None, "mode": mode, "set": set_name, "episodes": n,
-           "seeds": [s.seed for s in episode_specs(set_name, n)], "conditions": [p[2] for p in points],
+           "seeds": [set_table(world)[set_name][0] + k for k in range(n)], "conditions": [p[2] for p in points],
            "points": [p[0] for p in points], "batch": a.batch, "device": device if is_policy else "cpu",
            "max_steps": a.max_steps, "git_commit": commit, "git_dirty": dirty, "created": _now(),
            "argv": [_rel(x) if (x.startswith("/") and Path(x).exists()) else x for x in a.argv]}
@@ -626,33 +772,35 @@ def cmd_eval(a) -> int:
         cfg["note"] = "max_steps shortened"
     (run / "config.json").write_text(json.dumps(_jsonable(cfg), indent=2) + "\n")
     with open(run / "stdout.txt", "a") as so, contextlib.redirect_stdout(_Tee(sys.stdout, so)):
-        print(f"closed-loop eval of {dname} ({mode}) → {_rel(run)}", flush=True)
-        ref = _fork_ref(a.data, driver.horizon) if is_policy else None
+        print(f"closed-loop eval of {dname} ({mode}, --sets {world}) → {_rel(run)}"
+              + (f" [{label}]" if label else ""), flush=True)
+        ref = _fork_ref(a.data, driver.horizon) if (is_policy and world == "v1") else None
         rows, all_records, lines = [], [], []
+        ref_cache: list = []  # (point, condition, reference records)
 
         def add(records, role, drv_name, point, condition, sch, verdict_ok):
-            m = metrics(records, ref=ref if role == "driver" else None,
-                        reference=next((rr for (pp, cc, rr) in ref_cache if cc == condition), None)
-                        if role == "driver" else None)
-            g = gates(m["total"])
+            rref = next(rr for (_, cc, rr) in ref_cache if cc == condition)
+            flips = role == "driver" and (world == "v2" or (ref is not None and condition != "wide_fork"))
+            m = metrics(records, ref=ref if world == "v1" else None, reference=rref, flips=flips)
+            g = gates(m["total"], world)
             if verdict_ok:
                 v, reason = verdict(g, driver=drv_name, is_policy=is_policy, scheme=sch, set_name=set_name, n=n,
-                                    condition=condition, mode=mode)
+                                    condition=condition, mode=mode, world=world)
             else:
                 v, reason = None, "not gated"
             row = {"driver": drv_name, "role": role, "point": point, "condition": condition,
                    "scheme": asdict(sch) if sch is not None else None, "metrics": m, "gates": g,
-                   **({"verdict": v} if v else {"no_verdict_reason": reason})}
+                   **({"verdict": v} if v else {"no_verdict_reason": reason}),
+                   **({"label": label} if label and role == "driver" else {})}
             rows.append(row)
             for k, r in enumerate(records):
                 lines.append(episode_line(r, index=len(all_records), driver=drv_name, role=role, point=point, k=k))
                 all_records.append(r)
             return row
 
-        ref_cache: list = []  # (point, condition, reference records)
         expert_driver = driver if a.driver == "expert" else ExpertDriver()
         for point, sch, condition in points:
-            specs = episode_specs(set_name, n, condition)
+            specs = episode_specs(set_name, n, condition, world)
             if not any(cc == condition for (_, cc, _) in ref_cache):
                 rpoint = "reference" if a.sweep else point
                 recs = run_episodes(expert_driver, specs, shadow_expert=False, max_steps=a.max_steps)
@@ -678,8 +826,10 @@ def cmd_eval(a) -> int:
             for ln in lines:
                 f.write(json.dumps(_jsonable(ln)) + "\n")
         save_ticks(run / "ticks.npz", all_records)
-        out = {"driver": dname, "mode": mode, "rows": rows,
+        out = {"driver": dname, "mode": mode, "sets": world, "rows": rows,
                "verdict": next((r["verdict"] for r in rows if r.get("verdict")), None)}
+        if label:
+            out["label"] = label
         if out["verdict"] is None:
             out["no_verdict_reason"] = next(r["no_verdict_reason"] for r in rows if r["role"] == "driver")
         (run / "metrics.json").write_text(json.dumps(_jsonable(out), indent=1, allow_nan=False) + "\n")
@@ -719,20 +869,33 @@ def load_episode(run_dir: Path, episode: int, point: str | None = None, role: st
     i = ln["index"]
     so, to = int(z["offsets_state"][i]), int(z["offsets"][i])
     T = ln["steps"]
-    arr = {f: z[f][so:so + T + 1] for f in STATE_FIELDS}
+    arr = {f: z[f][so:so + T + 1] for f in STATE_FIELDS if f in z.files}
     arr.update({f: z[f][to:to + T] for f in TICK_FIELDS})
     return ln, arr
 
 
+def line_spec(ln: Mapping) -> EpisodeSpec:
+    """The EpisodeSpec of an `episodes.jsonl` line, with its Track spec and Look. Step 9 Run directories stored
+    neither: their specs are rebuilt as `--sets v1` specs from seed and condition."""
+    d = ln["spec"]
+    if "track_spec" in d:
+        return spec_from_json(d)
+    spec = EpisodeSpec(int(d["seed"]), d["instruction"], d["direction"], d.get("condition", "none"), world="v1")
+    rp = sample_render_params(spec.seed)
+    look = PROBES[spec.condition].apply(rp) if spec.condition in COLOUR_CONDITIONS else rp
+    return replace(spec, track_spec=WIDE_FORK if spec.condition == "wide_fork" else V1_TRACK, look=look)
+
+
 def rerender(run_dir: Path, episode: int, point: str | None = None, resolution: int = 64) -> np.ndarray:
-    """The Frames of a recorded episode, re-rendered from its States: uint8 (steps + 1, res, res, 3)."""
+    """The Frames of a recorded episode, re-rendered from its States and stored Track spec and Look:
+    uint8 (steps + 1, res, res, 3)."""
     from toycar.render import render
     from toycar.state import State
 
     ln, arr = load_episode(run_dir, episode, point)
-    spec = EpisodeSpec(**ln["spec"])
-    track, rp = condition_track(spec.condition), condition_render_params(spec)
-    return np.stack([render(State(float(x), float(y), float(t), float(v)), track, rp, resolution)
+    spec = line_spec(ln)
+    track = Track.of(spec.track_spec)
+    return np.stack([render(State(float(x), float(y), float(t), float(v)), track, spec.look, resolution)
                      for x, y, t, v in zip(arr["x"], arr["y"], arr["theta"], arr["v"])])
 
 
@@ -744,8 +907,8 @@ def trajectory_png(path: Path, ln: Mapping, arr: Mapping) -> bool:
         import matplotlib.pyplot as plt
     except ImportError:
         return False
-    spec = EpisodeSpec(**ln["spec"])
-    track = condition_track(spec.condition)
+    spec = line_spec(ln)
+    track = Track.of(spec.track_spec)
     fig, ax = plt.subplots(figsize=(6, 6))
     for b in ("outer", "inner"):
         route = track.route(b)
@@ -786,7 +949,7 @@ def cmd_video(a) -> int:
     return 0
 
 
-# -- show (SPEC §10) ------------------------------------------------------------------------
+# -- show (Step 9 SPEC §10) -----------------------------------------------------------------
 def cmd_show(a) -> int:  # pragma: no cover - interactive
     import os
 
@@ -794,6 +957,7 @@ def cmd_show(a) -> int:  # pragma: no cover - interactive
     import pygame
 
     from toycar.drive import PANEL_W, VIEW, frame_surface
+    from toycar.observe import Observer
     from toycar.render import render
 
     from .drive import Push, reset_env
@@ -806,14 +970,20 @@ def cmd_show(a) -> int:  # pragma: no cover - interactive
     except (ValueError, FileNotFoundError) as exc:
         print(f"cannot load driver {a.driver!r}: {exc}", file=sys.stderr)
         return 2
-    first, count = SETS[a.set]
+    if a.condition not in conditions(a.sets):
+        print(f"unknown Stress condition {a.condition!r} for --sets {a.sets}", file=sys.stderr)
+        return 2
+    count = set_table(a.sets)[a.set][1]
     strip = 64 if (a.imagine and pol is not None and pol.config.video_stream) else 0
+    obs_h = 64  # the three observed Frames
     pygame.init()
-    W, Hh = VIEW + PANEL_W + 40, VIEW + strip
+    W, Hh = VIEW + PANEL_W + 40, VIEW + obs_h + strip
     screen = pygame.display.set_mode((W, Hh))
     pygame.display.set_caption(f"closed loop: {driver.name}")
     font = pygame.font.SysFont("menlo,monaco,couriernew,monospace", 14)
     clock = pygame.time.Clock()
+    privileged = bool(getattr(driver, "privileged", False))
+
     def matches(k: int) -> bool:
         ins, d = COMBINATIONS[k % 6]
         return (a.instruction is None or ins == a.instruction) and (a.direction is None or d == a.direction)
@@ -826,12 +996,17 @@ def cmd_show(a) -> int:  # pragma: no cover - interactive
     k = next_k(a.k)
 
     def start(k):
-        spec = EpisodeSpec(first + k, *COMBINATIONS[k % 6], condition=a.condition)
+        spec = episode_spec(a.set, k, a.condition, a.sets)
         env, s, i = reset_env(spec)
-        driver.reset([spec], [env], [s], [i])
-        return spec, env, s, i, Push(spec)
+        ob = Observer(env.resolution)
+        ob.reset(env.track, env.look, s, i.direction, spec.instruction, spec.seed)
+        if privileged:
+            driver.reset([spec], [env], [s], [i], [ob])
+        else:
+            driver.reset([spec.public()], None, None, None, [ob])
+        return spec, env, s, i, Push(spec), ob
 
-    spec, env, s, i, push = start(k)
+    spec, env, s, i, push, ob = start(k)
     paused, ended = False, False
     imagined = None
     try:
@@ -843,29 +1018,36 @@ def cmd_show(a) -> int:  # pragma: no cover - interactive
                     paused = not paused
                 if ev.type == pygame.KEYDOWN and ev.key == pygame.K_n:
                     k = next_k(k + 1)
-                    spec, env, s, i, push = start(k)
+                    spec, env, s, i, push, ob = start(k)
                     ended, imagined = False, None
+            obs = ob.observation()
             if not paused and not ended:
-                frame = env.render()[None] if driver.needs_frames else None
-                act = driver.act([0], frame, [s], [i])[0]
+                act = driver.act([0], i.steps, obs if driver.needs_frames else None,
+                                 ([s], [i]) if privileged else None)[0]
                 res = env.step(tuple(float(v) for v in push(i.steps, act)))
                 s, i = res.state, res.info
+                ob.step(s)
                 ended = res.terminated or res.truncated
                 lat = getattr(driver, "last_latents", {}).get(0)
                 if lat is not None:
                     imagined = pol.encoder.decode(lat[None])[0].cpu().numpy()
             screen.fill((24, 24, 28))
-            screen.blit(frame_surface(render(s, env.track, env.render_params, VIEW)), (0, 0))
+            screen.blit(frame_surface(render(s, env.track, env.look, VIEW)), (0, 0))
+            for f_i, f in enumerate(obs.frames[0]):
+                screen.blit(pygame.surfarray.make_surface(f.swapaxes(0, 1)), (f_i * 68, VIEW))
+            lab = Track.of(spec.track_spec)
             lines = [f"seed  {spec.seed}  k {k}", f"instr {spec.instruction} {spec.direction}",
-                     f"cond  {spec.condition}", f"tick  {i.steps}", f"laps  {i.progress_m / env.track.length_m:.2f}",
-                     f"off   {env.track.distance_to_centerline(s.x, s.y):.2f} m", f"v     {s.v:.2f} m/s",
+                     f"cond  {spec.condition}", f"track {spec.track_spec.name or spec.track_spec.seed}",
+                     f"tick  {i.steps}", f"laps  {i.progress_m / lab.length_m:.2f}",
+                     f"off   {lab.distance_to_centerline(s.x, s.y):.2f} m", f"v     {s.v:.2f} m/s",
+                     f"speed {float(obs.speed[0]):.2f} (sensor)",
                      "CRASH" if i.termination == "crash" else ("END" if ended else ""),
                      "PAUSED" if paused else "", "", "Space pause  N next", "Esc/Q quit"]
             for n_, txt in enumerate(lines):
                 screen.blit(font.render(txt, True, (220, 220, 220)), (VIEW + 10, 10 + 18 * n_))
             cands = getattr(driver, "last_candidates", {}).get(0)
             diag = getattr(driver, "last_diag", {})
-            box = pygame.Rect(VIEW + 10, 250, PANEL_W + 20, 200)
+            box = pygame.Rect(VIEW + 10, 280, PANEL_W + 20, 200)
             pygame.draw.rect(screen, (40, 40, 46), box)
             pygame.draw.line(screen, (90, 90, 90), (box.left, box.centery), (box.right, box.centery))
             if cands is not None:
@@ -882,7 +1064,7 @@ def cmd_show(a) -> int:  # pragma: no cover - interactive
             if strip and imagined is not None:
                 for f_i, f in enumerate(imagined[: VIEW // 64]):
                     screen.blit(frame_surface(f) if f.shape[0] == VIEW else pygame.surfarray.make_surface(
-                        f.swapaxes(0, 1)), (f_i * 64, VIEW))
+                        f.swapaxes(0, 1)), (f_i * 64, VIEW + obs_h))
             pygame.display.flip()
             clock.tick(a.speed * FPS)
     finally:
@@ -909,16 +1091,19 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     ev = sub.add_parser("eval", help="run a Driver and the expert reference; gate table and verdict")
     ev.add_argument("driver", help="Checkpoint name, Run directory, `expert` or `saboteur:<name>`")
+    ev.add_argument("--sets", choices=list(WORLDS), default="v2",
+                    help="v2: held-out generated Tracks (default); v1: the Step 9 sets verbatim")
     ev.add_argument("--name")
     ev.add_argument("--episodes", type=int, default=GATE_EPISODES)
     _scheme_args(ev)
     g = ev.add_mutually_exclusive_group()
     g.add_argument("--sweep", choices=list(SWEEPS))
-    g.add_argument("--robustness", nargs="*", metavar="COND")
+    g.add_argument("--robustness", nargs="*", metavar="COND",
+                   help=f"conditions (none: all of v2 {list(V2_CONDITIONS)} / v1 {list(CONDITIONS)})")
     ev.add_argument("--batch", type=int, default=24)
     ev.add_argument("--device", choices=["mps", "cpu"])
     ev.add_argument("--json", type=Path, metavar="PATH")
-    ev.add_argument("--data", default=DEFAULT_DATA, help=hide)
+    ev.add_argument("--data", default=DEFAULT_DATA, help=hide)  # pooled Fork references, --sets v1 only
     ev.add_argument("--root", type=Path, default=CHECKPOINTS, help=hide)
     ev.add_argument("--runs", type=Path, default=RUNS_DIR, help=hide)
     ev.add_argument("--max-steps", type=int, default=MAX_STEPS, help=hide)
@@ -926,11 +1111,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     sh = sub.add_parser("show", help="watch one live episode (pygame)")
     sh.add_argument("driver")
+    sh.add_argument("--sets", choices=list(WORLDS), default="v2")
     sh.add_argument("--set", choices=list(SETS), default="gate")
     sh.add_argument("--k", type=int, default=0)
     sh.add_argument("--instruction", choices=["outer", "inner", "any"], help="only episodes with this Instruction")
     sh.add_argument("--direction", choices=["cw", "ccw"], help="only episodes with this Direction")
-    sh.add_argument("--condition", choices=list(CONDITIONS), default="none")
+    sh.add_argument("--condition", choices=sorted(set(CONDITIONS) | set(conditions("v2"))), default="none")
     sh.add_argument("--imagine", action="store_true")
     sh.add_argument("--speed", type=float, default=1.0)
     sh.add_argument("--device", choices=["mps", "cpu"])

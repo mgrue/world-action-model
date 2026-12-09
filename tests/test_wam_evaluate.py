@@ -9,6 +9,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from toycar import State  # noqa: E402
 from toycar.dataset import open_dataset  # noqa: E402
 from wam import evaluate as E  # noqa: E402
 from wam import policy as P  # noqa: E402
@@ -31,7 +32,7 @@ def synthetic(n=60, seed=0):
 
 
 def check(steer, entry, instr, ref):
-    f = E.fork_metrics(steer, entry, instr, ref)
+    f = E.fork_metrics(steer, instr, ref[entry])
     g = E.gates({"rmse_steer": 0.0, "rmse_throttle": 0.0}, f)
     return f, {k: v["pass"] for k, v in g.items()}
 
@@ -133,3 +134,40 @@ def test_real_fork_references():  # 22
     assert (r_avg < E.COMMIT_R).mean() == 0.0
     sep = np.sqrt(((ref[:, 0] - ref[:, 1]) ** 2).mean(-1))  # prototypes/out/fork_metric.json: 1.617 … 0.852
     assert abs(sep[1] - 1.617) < 0.01 and abs(sep[12] - 0.852) < 0.01
+
+
+@pytest.fixture(scope="module")
+def fork_v2(tmp_path_factory):
+    """A small Dataset v2 whose val episodes are long enough to reach the Fork."""
+    from toycar import dataset as D
+
+    return D.record(tmp_path_factory.mktemp("fork_v2") / "d", episodes={"train": 1, "val": 6, "test": 1},
+                    length=200, workers=2)
+
+
+def test_counterfactual_references(fork_v2, tiny_data):
+    """v2 data: per-Window references rolled out from `state_raw`; clean labels commit and follow (world v2 SPEC
+    §12.4, §16 check 4). v1 data keeps the pooled table (§18 C21)."""
+    from toycar.expert import fork_reference
+
+    ds = open_dataset(fork_v2, check=False)
+    ref = E.references(ds, 16)
+    assert isinstance(ref, E.Counterfactual) and ref.horizon == 16
+    assert isinstance(E.references(open_dataset(tiny_data, check=False), 8), np.ndarray)
+    es = ds.split("val")
+    w = es.windows(future_frames=())
+    w = w.subset(w.approaches_section)
+    info = E.fork_info(w)
+    w = w.subset((info.entry >= 1) & (info.entry <= E.MAX_ENTRY))
+    assert len(w) > 0
+    refs = E.window_references(w, ref)
+    assert refs.shape == (len(w), 2, 16)
+    e, t = map(int, w.index[0, :2])
+    item = w[0]
+    want = fork_reference(es.track(e), State(*map(float, item["state_raw"])), es.direction(e), 16)
+    assert np.array_equal(refs[0], want)
+    assert np.array_equal(E.window_references(w, ref), refs)  # cached, deterministic
+    chk = E.label_check(ds)
+    assert chk["n_windows"] > 0 and chk["commit"] >= 0.99 and chk["follow"] == 1.0
+    sub = E.subsets(ds, 16, E.sizes(32))
+    assert E.eval_hash(sub, ref) == E.eval_hash(sub, E.Counterfactual(16)) != E.eval_hash(sub, E.Counterfactual(8))

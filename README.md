@@ -183,17 +183,22 @@ Loading `wam-v1` warns that `src/wam/flow.py` changed since it was trained: Step
 ### Step 9: let the model drive
 
 ```sh
-uv run python -m wam.closedloop eval expert                    # reference driver: all four gates PASS (≈ 15 s)
+uv run python -m wam.closedloop eval expert                    # reference driver: all four gates PASS
 uv run python -m wam.closedloop eval saboteur:<name>           # zero-steer, averaged-fork, slow, wrong-branch, always-outer:
                                                                #   each fails exactly its gate(s)
 caffeinate -i uv run python -m wam.closedloop eval wam-v1      # 120-episode gate run (≈ 46 min); exit 0 PASS, 1 FAIL
 caffeinate -i uv run python -m wam.closedloop eval wam-v1 --sweep replan       # also: cfg, samples, steps (60 dev episodes per point)
-caffeinate -i uv run python -m wam.closedloop eval wam-v1 --robustness         # 9 Stress conditions, 60 episodes each (≈ 3.5 h)
+caffeinate -i uv run python -m wam.closedloop eval wam-v1 --robustness         # 8 Stress conditions, 60 episodes each (≈ 3.5 h)
+caffeinate -i uv run python -m wam.closedloop eval wam-v1 --sets v1            # the Step 9 sets verbatim (v1 reproduction)
 uv run python -m wam.closedloop show wam-v1 --imagine          # watch it live (pygame); Space pause, N next, Esc quit
 uv run --group viz python -m wam.closedloop video runs/drive/<run> --episode K [--hires]   # PNG Frames + trajectory.png
 ```
 
-`<driver>` is a Checkpoint name, a Run directory, `expert` or `saboteur:<name>`. Every `eval` also runs the clean expert on the same episodes as the reference row, and writes `config.json`, `episodes.jsonl`, `ticks.npz`, `metrics.json`, `report.md` and `stdout.txt` to `runs/drive/<date-time>-<name>/`. The four gates are: crashes ≤ 5 %, Fractional laps ≥ 3.5, Instruction followed ≥ 95 %, `any` outer fraction between 0.30 and 0.70. Only a default-Scheme, 120-episode gate run of `wam-v1` gets a PASS/FAIL verdict. Every other run prints the table with a reason instead. Scheme overrides: `--execute-k --n-samples --n-steps --cfg-action --cfg-video --select first|coherence --rho --seed-mode per_replan|per_episode`.
+`<driver>` is a Checkpoint name, a Run directory, `expert` or `saboteur:<name>`. Every `eval` also runs the clean expert on the same episodes as the reference row, and writes `config.json`, `episodes.jsonl` (with each episode's Track spec and Look), `ticks.npz`, `metrics.json`, `report.md` and `stdout.txt` to `runs/drive/<date-time>-<name>/`.
+
+World v2 (the default `--sets v2`, `.scratch/world-v2/SPEC.md` §12): every episode plays its own held-out generated Track and its own Look from a Recoverable start. A Driver sees the Observation only (three Frames, the Speed reading, the Instruction); only privileged Drivers (the Expert, the Saboteurs, a legacy State-input Checkpoint such as `wam-v1`, labelled "privileged (legacy State input)") also get the States. The four gates are: crashes ≤ 5 %, Pace ratio ≥ 0.85 (driver Progress / clean-Expert Progress on the same episode), Instruction followed ≥ 95 %, `any` outer fraction between 0.30 and 0.70. Fork flips use counterfactual Fork references. Any Policy at the default Scheme on the full 120-episode gate set gets a PASS/FAIL verdict. Robustness conditions: `none`, `heldout_look`, `offset_start`, `push`, `push_strong`, `train_tracks`, `v1_track`, `wide_fork` (the v1 colour Probes stay selectable).
+
+`--sets v1` keeps Step 9 verbatim: the v1 Track with v1 colour jitter, Fractional laps ≥ 3.5 in place of Pace (printed alongside), `slow` at v_cap 5, pooled Fork references, and a verdict only for `wam-v1`. Every other run prints the table with a reason instead. Scheme overrides: `--execute-k --n-samples --n-steps --cfg-action --cfg-video --select first|coherence --rho --seed-mode per_replan|per_episode`.
 
 ## Repository layout
 
@@ -212,7 +217,7 @@ src/wam/             models (PyTorch)
   evaluate.py        eval sets, Fork references, metrics, gates, contact sheet
   policy.py          Policy API (load / act / sample / promote) and the wam.policy CLI
   drive.py           Step 9 Drivers (Policy + Scheme, expert, Saboteurs), Stress conditions, the lockstep loop
-  closedloop.py      Step 9 Evaluation sets, metrics, gates, sweeps, robustness report and the wam.closedloop CLI
+  closedloop.py      Evaluation sets (v2 and Step 9's v1), metrics, gates, sweeps, robustness report and the wam.closedloop CLI
 tests/               pytest suite (CPU, tiny models and a tiny recorded dataset)
 checkpoints/         promoted, frozen Checkpoints with their card.json (committed)
 docs/                plain-language explainers
