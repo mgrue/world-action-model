@@ -2,7 +2,7 @@
 
 Labels: wayfinder:prototype
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 03-random-track-family.md
 Parent: ../MAP.md
 
