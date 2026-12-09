@@ -1,7 +1,7 @@
 # World v2 spec: random Tracks, varied cars, perception instead of privileged State
 
 Labels: wayfinder:map
-Status: open
+Status: closed
 Tracker: local markdown — tickets are files in `issues/`, each with `Parent: ../MAP.md`.
 Ticket header fields: `Labels:` (wayfinder type), `Status:` (open/closed), `Assignee:` (empty = unclaimed — the claim), `Blocked by:` (ticket files; unblocked when all are closed).
 Frontier = open, unblocked, unassigned tickets in `issues/`.
@@ -52,16 +52,18 @@ Done when SPEC.md exists and the existing Step 1–3 code can be extended to it 
 - [Track-relative labels and readout](issues/07-track-relative-labels-and-readout.md) — labels relative to the episode Direction and the nearest Route: lateral (m), relative heading (°), branch, curvature ahead 10 m (report-only); readout gates on held-out Tracks × training Looks at lateral p95 ≤ 0.25 / p99 ≤ 0.5 m, heading p95 ≤ 8° / p99 ≤ 16° (revisable once after `vae-v2`), other Track × Look cells and Probes reported; closed loop gains report-only outward offset on arcs, heading p95 and straight-line bias, gates unchanged
 - [Dataset v2](issues/08-dataset-v2.md) — `data/step3-v2`: 4800 / 600 / 600 episodes × 300 Ticks, one Track each (val / test on held-out Tracks); every episode stores its Track spec and 9 Look specs (training + 8 Probe Looks derived from it, `heldout` points at one), the reader picks the Look, so the Tracks × Looks cells and per-Probe rows are paired renders of 4,096 fixed eval picks; readout uses render-time **Displaced Frames**; labels, speed reading and Pre-history computed on read; npz + specs jsonl ≈ 150 MB, recorded in ≈ 4 min on 8 workers; on-the-fly rendering over a uint8 background cache (≈ 15 k Frames/s); no v1-Track episodes, but v1 data opens through the same code with a bit-identical renderer; [results](prototypes/08-dataset/RESULTS.md)
 - [Interface contract for the follow-up model work](issues/09-interface-contract.md) — **Pace ratio** ≥ 0.85 (vs the clean Expert on the same episode) replaces the laps gate; closed-loop sets on held-out Tracks (gate 120 episodes, one Track each; robustness adds `heldout_look`, `train_tracks`, `v1_track`, `wide_fork`); an `Observation` type with Drivers flagged privileged or not (learned Drivers never see State; `wam-v1` runs as a labelled privileged legacy Driver); an `Encoder` protocol (8 × 8 × C, optional decode, frozen); `FrameSampler` / `ClipSampler` / `WindowSampler` on the train Look only; a `wam.readout` harness (verdict on `test`); counterfactual Expert Fork references; v1 Checkpoints reproduce their recorded numbers; a 7-check hand-off certificate
+- [Compile SPEC.md](issues/10-compile-spec.md) — [SPEC.md](SPEC.md) written: 19 sections, every ticket linked, the hand-off certificate as acceptance (§16), 28 compile clarifications (12 from an implementer read by a fresh agent); `slow` Saboteur at `v_cap` 4.5 on v2 sets (5 failed Pace by only 0.006); PLAN.md gains Part 4: world v2
 
 ## Not yet specified
 
-- **Follow-up model work.** Which encoders and WAMs get retrained on world v2 (a `vae-v2`, the IDM encoder, an action-conditioned temporal JEPA), and the comparison with the fixed-Track results (`vae-v1` / `wam-v1` stay runnable as frozen v1 references, per [Interface contract](issues/09-interface-contract.md)). A separate map once this spec exists.
-- **Compute budget.** Whether world v2 still trains on the M1 Pro in reasonable time, or the follow-up assumes faster hardware. (The data side is cheap, per [Dataset v2](issues/08-dataset-v2.md): about 4 min to record and about 15 k Frames/s to render with a cached background. Closed-loop evaluation, per [Interface contract](issues/09-interface-contract.md): a gate run ≈ 46 min + ~20 %, robustness ≈ 3–3.5 h per Policy. The open part is training.)
+_(none: the destination is reached)_
 
 ## Out of scope
 
 - Training any model on world v2 (follow-up map).
-- An on-board (first-person) camera, perspective rendering, lighting or shadows.
+- An on-board (first-person) camera, perspective rendering, shadows, or lighting beyond the Look's global brightness, white balance and gradient.
 - A real R/C car or real camera.
 - Changing the physics model, except where car-shape variety forces it (decided in the appearance ticket).
 - Multiple cars, obstacles, more than one Fork per Track.
+- Follow-up model work: which Encoders and WAMs get retrained on world v2 and the comparison with the fixed-Track results. This is past the destination (SPEC §17) and belongs to a separate map.
+- Training compute budget on the M1 Pro: the data and closed-loop costs are in SPEC §17; training cost is the follow-up map's question.
