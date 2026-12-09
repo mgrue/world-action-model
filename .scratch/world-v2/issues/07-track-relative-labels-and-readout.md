@@ -2,7 +2,7 @@
 
 Labels: wayfinder:grilling
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 01-track-relative-readout-on-v1-encoders.md, 03-random-track-family.md
 Parent: ../MAP.md
 
