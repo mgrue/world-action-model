@@ -138,7 +138,7 @@ def _record_episode(job: tuple[Split, int, int]) -> dict:
     rp = sample_render_params(seed)
     env = CarEnv(track=_track(TrackParams()), max_steps=T)
     track = env.track
-    state, info = env.reset(seed, start_spec(instruction, direction), render_params=rp)
+    state, info = env.reset(seed, start_spec(instruction, direction), look=rp)
     expert = Expert(track, instruction, ExpertParams())
     expert.reset(seed, state, info)
 

@@ -14,7 +14,7 @@ import math
 import os
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from typing import Literal, cast
@@ -235,6 +235,22 @@ class Expert:
         if self._k >= self._n:
             self._draw_next()
         return ExpertAction(clean, executed, True)
+
+
+# -- Recoverable starts (world v2 SPEC §4.1) ------------------------------------------------
+_CLEAN = ExpertParams(burst_peak=0.0)
+
+
+def recoverable(track: Track) -> Callable[[State, Direction], bool]:
+    """True iff the clean Expert's feasibility rollout (Expert._feasible: clean law, ROLLOUT_S = 3 s, no Crash,
+    within WRONG_BRANCH_M = 2.5 m of the Route) succeeds on at least one Route. Independent of the Instruction.
+    Pass it to `CarEnv.reset(..., accept=recoverable(track))` with the Track the env resets on."""
+    law = Expert(track, "any", _CLEAN)
+
+    def accept(state: State, direction: Direction) -> bool:
+        return law._feasible(state, "outer", direction) or law._feasible(state, "inner", direction)
+
+    return accept
 
 
 # -- episode scoring (SPEC §6) --------------------------------------------------------------

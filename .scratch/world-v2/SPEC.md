@@ -366,6 +366,7 @@ class CarEnv:
 ```
 
 - `track_spec` switches the env's Track for this and later episodes (built through the spec-keyed cache). `look` accepts a `RenderParams`, lifted with `lift_render_params`. `None` keeps the previous Track or Look.
+  - (slice 4) The spec-keyed cache is `Track.of(spec)` (LRU of 64), so `recoverable(Track.of(spec))` and the env share one Track. `CarEnv(track, look, max_steps, resolution)`: the v1 `render_params` argument is renamed `look`; `env.look` returns it as given and `env.render_params` stays as its v1 alias.
 - **Start draws.** The env draws a start from `default_rng(seed)` exactly as today. A draw that is a Crash, or that fails `accept`, is **redrawn from the same stream** (at most `MAX_RESET_ATTEMPTS` in total). Without `accept`, and on every v1 seed in 0–999 with it, the result is identical to v1.
 - **Who uses it.** The dataset recorder and every v2 closed-loop set (§12.2) pass `accept=recoverable(track)`, so no model is scored on a start the Expert itself can't survive. The start sampler is a pure function of (Track spec, seed, StartSpec, accept).
 - **Measured.**
