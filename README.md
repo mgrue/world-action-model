@@ -86,16 +86,25 @@ uv run python -m toycar.expert eval [--n 1000] [--instruction ...] [--direction 
 
 ### Step 3: record the dataset (required for everything below)
 
-The dataset is not in the repository (`data/` is gitignored). Record it once:
+The dataset is not in the repository (`data/` is gitignored). Steps 4–9 read the v1 dataset (one fixed Track); record it once:
 
 ```sh
-uv run python -m toycar.dataset record          # ≈ 1 min, ≈ 100 MB in data/step3-v1/
-uv run python -m toycar.dataset verify          # re-renders and re-simulates to check it
-uv run python -m toycar.dataset stats           # episode and Window counts
-uv run --group viz python -m toycar.dataset plot --split val --seed 0 --out window.png   # look at one Window
+uv run python -m toycar.dataset record --out data/step3-v1 --format-version 1   # ≈ 1 min, ≈ 100 MB
+uv run python -m toycar.dataset verify data/step3-v1     # re-renders and re-simulates to check it
+uv run python -m toycar.dataset stats data/step3-v1      # episode and Window counts
+uv run --group viz python -m toycar.dataset plot data/step3-v1 --split val --seed 0 --out window.png   # look at one Window
 ```
 
-Recording is deterministic: the same code always produces the same bytes. Pictures are not stored; they are re-rendered from the stored States when needed.
+World v2 (Part 4 of `PLAN.md`) records Dataset v2 by default: one random Track and a set of Looks per episode.
+
+```sh
+uv run python -m toycar.dataset record           # ≈ 4 min on 8 workers, ≈ 150 MB in data/step3-v2/
+uv run python -m toycar.dataset verify           # re-renders, re-draws Track and Look specs, re-simulates
+uv run python -m toycar.dataset cache --split train   # optional: background disk cache (≈ 0.9 GB) for random access
+uv run --group viz python -m toycar.dataset plot --look heldout --displace --out window.png
+```
+
+Recording is deterministic: the same code always produces the same bytes. Pictures are not stored; they are re-rendered from the stored States (and Track and Look specs) when needed.
 
 ### Step 4: the frame compressor `vae-v1`
 

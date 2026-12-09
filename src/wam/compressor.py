@@ -282,7 +282,7 @@ class FrameSampler:
 
     def background(self, e: int) -> np.ndarray:
         if e not in self._bg:
-            self._bg[e] = cc.background(self.es.track, self.es.render_params(e))
+            self._bg[e] = cc.background(self.es.track(e), self.es.look(e))
         return self._bg[e]
 
     def batch(self, n: int) -> tuple[np.ndarray, np.ndarray]:
@@ -291,7 +291,7 @@ class FrameSampler:
         bgs = np.empty_like(frames)
         for j, i in enumerate(idx):
             e, t = self.items.locate(int(i))
-            frames[j] = self.es._render(e, t, self.es.render_params(e))
+            frames[j] = self.es.frames(e, [t])[0]
             bgs[j] = self.background(e)
         return frames, cc.car_region(frames, bgs)
 
@@ -362,8 +362,8 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
     gen = torch.Generator(device=dev).manual_seed(seed)
     val_es = ds.split("val")
     vframes = cc.eval_frames(val_es, int(cfg["val_frames"]))
-    val_x = np.stack([val_es._render(e, t, val_es.render_params(e)) for e, t in vframes]) if vframes else None
-    val_m = cc.car_region(val_x, np.stack([cc.background(val_es.track, val_es.render_params(e)) for e, _ in vframes])) \
+    val_x = np.stack([val_es.frames(e, [t])[0] for e, t in vframes]) if vframes else None
+    val_m = cc.car_region(val_x, np.stack([cc.background(val_es.track(e), val_es.look(e)) for e, _ in vframes])) \
         if vframes else None
 
     start, acc, n_acc, elapsed0 = 0, np.zeros(3), 0, 0.0
@@ -506,16 +506,16 @@ def evaluate(comp: Compressor, data: str | Path, n_frames: int = cc.N_FRAMES, *,
     {"summary": {"clean", "noisy", "probes"}, "clean": (rows, orig, rec), "probes": {name: (rows, orig, rec)}}."""
     es = open_dataset(data, check=False).split("val")
     frames = cc.eval_frames(es, n_frames)
-    track = es.track
+    tracks = [es.track(e) for e, _ in frames]
     states = [State(*map(float, es.arrays["states"][e, t])) for e, t in frames]
     branch = [int(es.arrays["branch"][e, t]) for e, t in frames]
     tag = comp.name or "run"
 
     def one(probe: str | None, noise: float, label: str):
-        rps = [es.render_params(e, probe) for e, _ in frames]
-        orig = np.stack([es._render(e, t, rp) for (e, t), rp in zip(frames, rps)])
+        rps = [es.look(e, probe or "train") for e, _ in frames]
+        orig = np.stack([es.frames(e, [t], probe or "train")[0] for e, t in frames])
         rec = comp.reconstruct(orig, noise, torch.Generator().manual_seed(NOISE_SEED))
-        res = cc.check(orig, rec, states, rps, track, branch=branch, label=None if quiet else f"{tag} — {label}")
+        res = cc.check(orig, rec, states, rps, tracks, branch=branch, label=None if quiet else f"{tag} — {label}")
         return res, orig, rec
 
     clean, orig, rec = one(None, 0.0, f"clean latents ({len(frames)} val Frames)")

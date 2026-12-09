@@ -1,6 +1,10 @@
-"""Keyboard driving mode (SPEC §7).
+"""Keyboard driving mode (Step 1 SPEC §7, world v2 SPEC §7.11).
 
     uv run python -m toycar.drive [--seed N] [--direction cw|ccw] [--route outer|inner] [--speed V] [--record DIR]
+                                  [--track-seed N] [--look-seed N]
+
+The default is the v1 Track and v1 Look; `--track-seed N` drives `draw_track(KEYBOARD_TRACK_BLOCK, N)`
+and `--look-seed N` the Look `sample_look(N)`.
 
 Keys: ↑/W throttle, ↓/S brake, ←/A →/D steer, H hi-res, Tab panel, P pause,
 R next seed, Shift+R same seed, Esc/Q quit.
@@ -18,10 +22,14 @@ import numpy as np
 import pygame
 
 from .env import CarEnv
+from .look import LookSpec, RenderParams, sample_look
 from .physics import DT
 from .render import render
 from .replay import Recording
 from .state import StartSpec
+from .track import Track, TrackSpec, draw_track
+
+KEYBOARD_TRACK_BLOCK = 9_900_000_000  # = dataset.KEYBOARD_TRACK_BLOCK (world v2 SPEC §18 C10)
 
 SCALE = 8
 VIEW = 64 * SCALE
@@ -54,8 +62,9 @@ def read_action(keys, steer: float) -> tuple[float, float]:
 
 
 class Driver:
-    def __init__(self, seed: int, start: StartSpec, record_dir: str | None) -> None:
-        self.env = CarEnv(max_steps=10**9)
+    def __init__(self, seed: int, start: StartSpec, record_dir: str | None, track_spec: TrackSpec | None = None,
+                 look: LookSpec | RenderParams | None = None) -> None:
+        self.env = CarEnv(track=Track.of(track_spec) if track_spec is not None else None, look=look, max_steps=10**9)
         self.start = start
         self.record_dir = record_dir
         self.seed = seed
@@ -71,7 +80,7 @@ class Driver:
         state, self.info = self.env.reset(seed, self.start)
         self.steer = self.throttle = 0.0
         if self.record_dir is not None:
-            self.recording = Recording(seed, self.start, self.env.render_params, self.env.track.spec)
+            self.recording = Recording(seed, self.start, self.env.look, self.env.track.spec)
             self.recording.add(state, self.env.render())
 
     def end_episode(self, termination: str) -> None:
@@ -110,6 +119,7 @@ def draw_panel(screen: pygame.Surface, font: pygame.font.Font, d: Driver, paused
         f"wrong_way {i.wrong_way}",
         f"steps    {i.steps}",
         f"seed     {d.seed}",
+        f"track    {d.env.track.spec.name or d.env.track.spec.seed}",
         "",
         ("PAUSED" if paused else "") + ("  HI-RES" if hires else ""),
         "",
@@ -136,7 +146,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--route", choices=["outer", "inner"])
     ap.add_argument("--speed", type=float, default=0.0)
     ap.add_argument("--record", metavar="DIR")
+    ap.add_argument("--track-seed", type=int, metavar="N", help="a random Track: draw_track(KEYBOARD_TRACK_BLOCK, N)")
+    ap.add_argument("--look-seed", type=int, metavar="N", help="a random Look: sample_look(N)")
     args = ap.parse_args(argv)
+    track_spec = draw_track(KEYBOARD_TRACK_BLOCK, args.track_seed) if args.track_seed is not None else None
+    look = sample_look(args.look_seed) if args.look_seed is not None else None
 
     seed = args.seed if args.seed is not None else int(time.time())
     start = StartSpec(direction=args.direction, route=args.route, speed=args.speed)
@@ -149,7 +163,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     banner_font = pygame.font.SysFont("helvetica,arial", 72, bold=True)
     clock = pygame.time.Clock()
 
-    driver = Driver(seed, start, args.record)
+    driver = Driver(seed, start, args.record, track_spec, look)
     paused = hires = False
     crash_until: float | None = None
     try:
@@ -188,7 +202,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             env = driver.env
             if hires:
-                frame = render(env.state, env.track, env.render_params, resolution=VIEW)
+                frame = render(env.state, env.track, env.look, resolution=VIEW)
             else:
                 frame = env.render()
             screen.blit(frame_surface(frame), (0, 0))

@@ -174,3 +174,33 @@ def test_observer_v1_render_params_and_errors(track):
     o.reset(track, rp, s0, "cw", "any", 0)
     np.testing.assert_array_equal(o.observation().frames[0, 2], render(s0, track, rp))
     np.testing.assert_array_equal(o.observation().frames[0, 0], render(pre_history(s0, 6), track, rp))
+
+
+# -- parity with the dataset (SPEC §15, §16 check 3) ----------------------------------------
+
+@pytest.mark.parametrize("look", ["train", "heldout"])
+def test_observer_parity_with_windows(tiny_v2, look):
+    """Replaying recorded episodes through an Observer reproduces `windows()` Observations bit for bit,
+    including the Pre-history and the speed reading."""
+    from toycar.dataset import DIRECTIONS, open_dataset
+
+    es = open_dataset(tiny_v2, check=False).split("val")
+    w = es.windows(horizon=1, future_frames=(), clean_future=False, look=look)  # every t in [0, T − 1]
+    by_t = {(int(e), int(t)): i for i, (e, t) in enumerate(w.index)}
+    checked = 0
+    for e in range(len(es)):
+        ep = es.episode(e)
+        obs = Observer()
+        states = [State(*map(float, r)) for r in ep.states]
+        obs.reset(es.track(e), es.look(e, look), states[0], ep.direction, ep.instruction, ep.seed)
+        for t in range(ep.length):
+            if t:
+                obs.step(states[t])
+            o = obs.observation()
+            item = w[by_t[(e, t)]]
+            assert np.array_equal(o.frames[0], item["obs_frames"]), (e, t)
+            assert o.speed[0] == item["speed_reading"] and o.speed.dtype == item["speed_reading"].dtype
+            assert o.instruction[0] == item["instruction"]
+            assert obs.direction == DIRECTIONS[int(item["direction"])]
+            checked += 1
+    assert checked == len(w) == len(es) * es.episode(0).length
