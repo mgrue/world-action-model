@@ -1,13 +1,14 @@
-"""Steps 5–8 training loop (SPEC §12 tests 15–18)."""
+"""Steps 5–8 training loop (SPEC §12 tests 15–18) on the Observation (world v2 SPEC §10.2)."""
 
 import json
 
+import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
 
 from toycar.dataset import open_dataset  # noqa: E402
-from wam import compressor as C  # noqa: E402
+from wam import encoder as Enc  # noqa: E402
 from wam import model as M  # noqa: E402
 from wam import train as T  # noqa: E402
 
@@ -82,7 +83,7 @@ def test_ema_and_weight_decay():  # 17
 
 
 def test_val_deterministic(tiny_data, tiny_root):  # 18
-    comp = C.load("vae-v1", "cpu", root=tiny_root)
+    comp = Enc.load("vae-v1", device="cpu", root=tiny_root)
     ds = open_dataset(tiny_data, check=False)
     cfg = M.ModelConfig(**TINY)
     torch.manual_seed(0)
@@ -95,3 +96,39 @@ def test_val_deterministic(tiny_data, tiny_root):  # 18
     a, b, c = v1.losses(m), v1.losses(m), v2.losses(m)
     assert a == b == c
     assert all(v == v for v in a.values())  # no NaN
+
+
+def test_observation_batch(tiny_data, tiny_root):  # 3 + K Frames per Window through the Encoder, no State
+    enc = Enc.load("vae-v1", device="cpu", root=tiny_root)
+    cfg = M.ModelConfig(**TINY)
+    w = open_dataset(tiny_data, check=False).split("train").windows(horizon=16, future_frames=cfg.future_frames)
+    idx = [0, 7, len(w) - 1]
+    raw = T.render_batch(w, idx)
+    assert set(raw) == {"obs_frames", "speed_reading", "future_frames", "instruction", "actions"}
+    assert raw["obs_frames"].shape == (3, 3, 64, 64, 3) and raw["speed_reading"].shape == (3,)
+    assert raw["future_frames"].shape == (3, 8, 64, 64, 3)
+    for j, i in enumerate(idx):
+        it = w[i]
+        assert np.array_equal(raw["obs_frames"][j], it["obs_frames"])
+        assert raw["speed_reading"][j] == it["speed_reading"]
+    b = T.to_batch(raw, enc, cfg, torch.device("cpu"))
+    assert set(b) == {"obs", "fut", "speed", "instr", "actions"}
+    assert b["obs"].shape == (3, 3, 16, 8, 8) and b["fut"].shape == (3, 8, 16, 8, 8)
+    assert torch.allclose(b["obs"], enc.encode(raw["obs_frames"]), atol=1e-5)
+    assert torch.allclose(b["fut"], enc.encode(raw["future_frames"]), atol=1e-5)
+    assert torch.equal(b["speed"], torch.from_numpy(raw["speed_reading"]))
+    nv = M.ModelConfig(**TINY, video_stream=False)
+    wn = open_dataset(tiny_data, check=False).split("train").windows(horizon=16, future_frames=())
+    bn = T.to_batch(T.render_batch(wn, [0, 1]), enc, nv, torch.device("cpu"))
+    assert bn["fut"] is None and bn["obs"].shape == (2, 3, 16, 8, 8)
+
+
+def test_config_from_encoder(tiny_data, tiny_root, tmp_path):
+    cfg = T.make_config({"model": TINY}, latent_channels=8)
+    assert cfg["model"]["latent_channels"] == 8 and cfg["observation"] == "v2" and cfg["encoder"] == "vae-v1"
+    assert T.make_config({"model": {**TINY, "latent_channels": 32}}, latent_channels=8)["model"]["latent_channels"] == 32
+    with pytest.raises(ValueError, match="encoder"):
+        T.make_config({"compressor": "vae-v1"})
+    bad = {**SMOKE, "steps": 2, "data": str(tiny_data), "model": {**TINY, "latent_channels": 8}}
+    with pytest.raises(ValueError, match="latent_channels"):
+        T.train(bad, tmp_path, device="cpu", root=tiny_root)

@@ -11,9 +11,11 @@ torch = pytest.importorskip("torch")
 from toycar.dataset import PROBES, sample_render_params  # noqa: E402
 from toycar.env import CarEnv  # noqa: E402
 from toycar.expert import ExpertParams, run_episode  # noqa: E402
+from toycar.observe import Observation  # noqa: E402
 from wam import compressor as C  # noqa: E402
 from wam import drive as D  # noqa: E402
 from wam import flow as Fl  # noqa: E402
+from wam import legacy as L  # noqa: E402
 from wam import model as M  # noqa: E402
 from wam import policy as P  # noqa: E402
 from wam.closedloop import episode_specs  # noqa: E402
@@ -23,13 +25,14 @@ TINY = {"d": 64, "depth": 2}
 
 
 def tiny_policy(root, **kw):
+    """A tiny LegacyPolicy: until slice 10 gives the closed loop Observers, only legacy Policies drive."""
     cfg = M.ModelConfig(**TINY, **kw)
     torch.manual_seed(0)
-    m = M.WAM(cfg)
+    m = L.LegacyWAM(cfg)
     with torch.no_grad():
         for p in m.parameters():
             p.normal_(0, 0.1)
-    return P.Policy(m, C.load("vae-v1", "cpu", root=root))
+    return P.LegacyPolicy(m, C.load("vae-v1", "cpu", root=root))
 
 
 def same_records(a, b) -> bool:
@@ -77,14 +80,17 @@ def test_batch_independence(tiny_root):
 class StubPolicy:
     """Counts `act` calls; returns zero Chunks of shape (B, N, H, 2)."""
 
+    legacy = True
+
     def __init__(self, cfg):
         self.config = cfg
         self.horizon = cfg.horizon
         self.name, self.source = "stub", None
         self.calls = []
 
-    def act(self, frame, state, instruction, *, n_samples=1, noise=None, seed=None, return_latents=False, **kw):
-        B = len(frame)
+    def act(self, obs, *, state_features, n_samples=1, noise=None, seed=None, return_latents=False, **kw):
+        B = len(obs)
+        assert obs.frames.shape == (B, 3, 64, 64, 3) and state_features.shape == (B, 5)
         assert noise is not None and noise[1].shape == (B * n_samples, self.horizon, 2)
         self.calls.append(B)
         a = np.zeros((B, n_samples, self.horizon, 2), np.float32)
@@ -150,15 +156,16 @@ def test_noise_entry(tiny_root):
     rng = np.random.default_rng(0)
     fr = rng.integers(0, 256, (2, 64, 64, 3), dtype=np.uint8)
     st = rng.standard_normal((2, 5)).astype(np.float32)
+    ob = Observation(np.repeat(fr[:, None], 3, 1), np.zeros(2, np.float32), np.array([0, 2]))
     noise = Fl.initial_noise(pol.config, 6, torch.Generator().manual_seed(11))
-    a = pol.act(fr, st, ["outer", "any"], n_samples=3, n_steps=3, seed=11).actions
-    b = pol.act(fr, st, ["outer", "any"], n_samples=3, n_steps=3, noise=noise).actions
+    a = pol.act(ob, state_features=st, n_samples=3, n_steps=3, seed=11).actions
+    b = pol.act(ob, state_features=st, n_samples=3, n_steps=3, noise=noise).actions
     assert np.array_equal(a, b)
     with pytest.raises(ValueError):
-        pol.act(fr, st, "any", n_samples=3, seed=11, noise=noise)
+        pol.act(ob, state_features=st, n_samples=3, seed=11, noise=noise)
     with pytest.raises(ValueError):
-        pol.act(fr, st, "any", n_samples=2, noise=noise)  # 4 rows, noise for 6
-    obs = pol.compressor.encode(torch.from_numpy(fr))
+        pol.act(ob, state_features=st, n_samples=2, noise=noise)  # 4 rows, noise for 6
+    obs = pol.encoder.encode(torch.from_numpy(fr))
     sti, ins = torch.from_numpy(st), torch.tensor([0, 2])
     nz = Fl.initial_noise(pol.config, 2, torch.Generator().manual_seed(3))
     z1, a1 = Fl.sample(pol.model, pol.config, obs, sti, ins, n_steps=2, generator=torch.Generator().manual_seed(3))
@@ -237,3 +244,9 @@ def test_conditions(monkeypatch):
                          max_steps=70)[0]
     assert np.isclose(np.abs(st2.action_exec[60:68, 0] - st2.action_driver[60:68, 0]).max(), 0.5)
     assert math.isclose(D.PUSH_AMP["push_strong"], 0.5)
+
+
+def test_v2_policy_waits_for_observers(tiny_root):
+    pol = P.Policy(M.WAM(M.ModelConfig(**TINY)), C.load("vae-v1", "cpu", root=tiny_root))
+    with pytest.raises(NotImplementedError, match="slice 10"):
+        D.PolicyDriver(pol)

@@ -1,7 +1,11 @@
-"""Training loop for the world action model (SPEC §6, §10.1).
+"""Training loop for the world action model (SPEC §6, §10.1; world v2 SPEC §10.2).
 
 `train(config, out)` creates `out/<YYYYMMDD-HHMM>-<name>/`, trains, evaluates (§9), writes the contact sheet
 and returns the Run directory; `train({}, run, resume=True)` continues an unfinished Run bit for bit.
+
+The WAM trains on the Observation: each Window's three observed Frames (t − 6, t − 3, t) and K future Frames
+go through the frozen Encoder in one call, and the Speed reading feeds the sensor Token. The Run's config.json
+and checkpoint.pt carry the marker `"observation": "v2"` and the Encoder's name and card hash.
 """
 
 from __future__ import annotations
@@ -19,14 +23,14 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from toycar import State
 from toycar.dataset import open_dataset
 
 from . import compressor as C
+from . import encoder as Enc
 from . import evaluate as E
 from . import flow
 from .data import WindowSampler
-from .model import ModelConfig, build, n_params
+from .model import OBSERVATION, ModelConfig, build, n_params
 from .runs import (CHECKPOINTS, REPO, _git_info, _new_run_dir, _now, _read_weights, _rel, _save_atomic, _sha256,
                    _sync, _Tee, data_path)
 
@@ -45,7 +49,7 @@ DEFAULT_RECIPE: dict = {
     "ema_max": 0.999,
     "seed": 0,
     "data": DEFAULT_DATA,
-    "compressor": "vae-v1",
+    "encoder": "vae-v1",
     "log_every": 100,
     "val_every": 2_000,
     "val_windows": 1024,
@@ -67,11 +71,9 @@ def code_sha256() -> dict[str, str]:
     return {p.name: _sha256(p) for p in sorted(Path(__file__).resolve().parent.glob("*.py"))}
 
 
-def compressor_card_sha256(name: str, root: Path = CHECKPOINTS) -> str:
-    card = Path(root) / name / "card.json"
-    if not card.exists():
-        raise FileNotFoundError(f"no compressor Checkpoint {name!r} in {root} (card.json missing)")
-    return _sha256(card)
+def encoder_card_sha256(name: str, root: Path = CHECKPOINTS) -> str:
+    """The Encoder's identity: `encoder.card_sha256` of its card (as the readout pins it)."""
+    return Enc.card_sha256(Enc.card_of(name, root))
 
 
 def _provenance(cfg: dict, dev: torch.device, root: Path) -> dict:
@@ -79,7 +81,7 @@ def _provenance(cfg: dict, dev: torch.device, root: Path) -> dict:
     data = data_path(cfg["data"])
     return {"git_commit": commit, "git_dirty": dirty, "code_sha256": code_sha256(), "torch_version": torch.__version__,
             "device": dev.type, "dataset": _rel(data), "manifest_sha256": _sha256(data / "manifest.json"),
-            "compressor": cfg["compressor"], "compressor_card_sha256": compressor_card_sha256(cfg["compressor"], root)}
+            "encoder": cfg["encoder"], "encoder_card_sha256": encoder_card_sha256(cfg["encoder"], root)}
 
 
 # -- optimisation pieces (SPEC §6.1) ---------------------------------------------------------
@@ -103,21 +105,25 @@ def ema_update(ema: nn.Module, model: nn.Module, decay: float) -> None:
 
 
 # -- data (SPEC §6.1, §6.2) ------------------------------------------------------------------
+RAW_KEYS = ("obs_frames", "speed_reading", "future_frames", "instruction", "actions")
+
+
 def render_batch(w, idx) -> dict[str, np.ndarray]:
-    """The v1 WAM's inputs from world v2 Windows: the Frame at t (`obs_frames[-1]`) and the State
-    features of `state_raw` (legacy State-input path, until the WAM moves to the Observation)."""
+    """The WAM's model inputs and targets from v2 Windows: the Observation's Frames and Speed reading, the
+    future Frames, the Instruction and the actions. No State: it is a label only (world v2 SPEC §5.4)."""
     items = [w[int(i)] for i in idx]
-    out = {k: np.stack([it[k] for it in items]) for k in ("future_frames", "instruction", "actions")}
-    out["obs_frame"] = np.stack([it["obs_frames"][-1] for it in items])
-    out["state"] = np.stack([State(*map(float, it["state_raw"])).features() for it in items])
-    return out
+    return {k: np.stack([it[k] for it in items]) for k in RAW_KEYS}
 
 
-def to_batch(raw: dict, comp: C.Compressor, cfg: ModelConfig, dev: torch.device) -> dict:
-    """Encode with the frozen compressor; Latents are cloned out of inference mode (SPEC §16.9)."""
-    obs, fut = comp.encode_windows({"obs_frame": raw["obs_frame"], "future_frames": raw["future_frames"]})
-    return {"obs": obs.clone(), "fut": fut.clone() if cfg.video_stream else None,
-            "state": torch.as_tensor(raw["state"], dtype=torch.float32, device=dev),
+def to_batch(raw: dict, enc, cfg: ModelConfig, dev: torch.device) -> dict:
+    """Encode the 3 + K Frames of each Window in one Encoder call; Latents are cloned out of inference mode
+    (SPEC §16.9). obs (B, 3, C, 8, 8), fut (B, K, C, 8, 8) | None, speed (B,), instr (B,), actions (B, H, 2)."""
+    obs = torch.from_numpy(np.ascontiguousarray(raw["obs_frames"]))
+    fut = torch.from_numpy(np.ascontiguousarray(raw["future_frames"]))
+    n_obs = obs.shape[1]
+    z = enc.encode(torch.cat([obs, fut], 1))
+    return {"obs": z[:, :n_obs].clone(), "fut": z[:, n_obs:].clone() if cfg.video_stream else None,
+            "speed": torch.as_tensor(raw["speed_reading"], dtype=torch.float32, device=dev),
             "instr": torch.as_tensor(raw["instruction"], dtype=torch.long, device=dev),
             "actions": torch.as_tensor(raw["actions"], dtype=torch.float32, device=dev)}
 
@@ -126,10 +132,10 @@ class ValSet:
     """`eval_subset(val, n)` at the Run's H, encoded once, with fixed t and noise from a CPU generator seeded 0
     (independent of the Run seed) and p_uncond = 0 (SPEC §6.3, §16.3)."""
 
-    def __init__(self, ds, cfg: ModelConfig, comp: C.Compressor, n: int, dev: torch.device, seed: int = 0) -> None:
+    def __init__(self, ds, cfg: ModelConfig, enc, n: int, dev: torch.device, seed: int = 0) -> None:
         w = ds.split("val").eval_subset(n, horizon=cfg.horizon, future_frames=cfg.future_frames)
         self.cfg, self.n = cfg, len(w)
-        parts = [to_batch(render_batch(w, range(i, min(i + VAL_CHUNK, len(w)))), comp, cfg, dev)
+        parts = [to_batch(render_batch(w, range(i, min(i + VAL_CHUNK, len(w)))), enc, cfg, dev)
                  for i in range(0, len(w), VAL_CHUNK)]
         self.batch = {k: (None if parts[0][k] is None else torch.cat([p[k] for p in parts])) for k in parts[0]} \
             if parts else None
@@ -168,12 +174,19 @@ class ValSet:
 
 
 # -- the Run --------------------------------------------------------------------------------
-def make_config(config: dict) -> dict:
-    """Defaults + overrides; `config["model"]` is a partial ModelConfig dict (validated)."""
-    model = ModelConfig.from_dict(dict(config.get("model") or {}))
+def make_config(config: dict, latent_channels: int | None = None) -> dict:
+    """Defaults + overrides; `config["model"]` is a partial ModelConfig dict (validated). `latent_channels`
+    (the Encoder's C) fills the model's unless the overrides set it."""
+    model = dict(config.get("model") or {})
+    if latent_channels is not None:
+        model.setdefault("latent_channels", int(latent_channels))
+    model = ModelConfig.from_dict(model)
+    if "compressor" in config:
+        raise ValueError("the recipe key is `encoder` now (world v2 SPEC §8), not `compressor`")
     cfg = {**DEFAULT_RECIPE, **{k: v for k, v in config.items() if k != "model"}}
     cfg["model"] = model.to_dict()
     cfg["name"] = cfg.get("name") or "wam"
+    cfg["observation"] = OBSERVATION
     return cfg
 
 
@@ -185,10 +198,13 @@ def train(config: dict, out: Path, *, resume: bool = False, device=None, root: P
     if resume:
         run = out
         cfg = json.loads((run / "config.json").read_text())
+        if cfg.get("observation") != OBSERVATION:
+            raise ValueError(f"{run} is a legacy (State-input) Run; training in the v1 shape is not kept")
         state = _read_weights(run / "resume.pt")
         dev = C.pick_device(device if device is not None else cfg["provenance"]["device"])
     else:
-        cfg = make_config(config)
+        name = config.get("encoder", DEFAULT_RECIPE["encoder"])
+        cfg = make_config(config, Enc.load(name, device="cpu", root=Path(root)).grid[0])
         dev = C.pick_device(device)
         cfg["data"] = _rel(data_path(cfg["data"]))
         cfg["provenance"] = _provenance(cfg, dev, root)
@@ -229,12 +245,15 @@ class _Eval:
         return self._ref
 
 
-def _load_compressor(cfg: dict, dev: torch.device, root: Path) -> C.Compressor:
-    want = cfg["provenance"]["compressor_card_sha256"]
-    if compressor_card_sha256(cfg["compressor"], root) != want:
-        raise ValueError(f"compressor {cfg['compressor']!r} in {root} differs from the one this Run started with "
-                         "(card.json sha256 mismatch)")
-    return C.load(cfg["compressor"], dev, root=root)
+def _load_encoder(cfg: dict, dev: torch.device, root: Path, mcfg: ModelConfig):
+    want = cfg["provenance"]["encoder_card_sha256"]
+    if encoder_card_sha256(cfg["encoder"], root) != want:
+        raise ValueError(f"Encoder {cfg['encoder']!r} in {root} differs from the one this Run started with "
+                         "(card sha256 mismatch)")
+    enc = Enc.load(cfg["encoder"], device=dev, root=root)
+    if enc.grid[0] != mcfg.latent_channels:
+        raise ValueError(f"model latent_channels {mcfg.latent_channels} != Encoder {cfg['encoder']!r} C {enc.grid[0]}")
+    return enc
 
 
 def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, stop_at: int | None, root: Path):
@@ -250,13 +269,13 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
                             betas=tuple(cfg["betas"]))
     warm, final = int(cfg["warmup"]), float(cfg["lr_final"])
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: C.lr_factor(s, steps, warm, final))
-    comp = _load_compressor(cfg, dev, root)
+    enc = _load_encoder(cfg, dev, root, mcfg)
     ds = open_dataset(data_path(cfg["data"]), check=False)
     sampler = WindowSampler(ds.split("train"), seed=seed, stream=1, horizon=mcfg.horizon,
                             future_frames=mcfg.future_frames)
     windows = sampler.windows
     gen = torch.Generator().manual_seed(seed)
-    val = ValSet(ds, mcfg, comp, int(cfg["val_windows"]), dev, int(cfg["val_seed"]))
+    val = ValSet(ds, mcfg, enc, int(cfg["val_windows"]), dev, int(cfg["val_seed"]))
     ev = _Eval(ds, mcfg, E.sizes(cfg["eval_windows"]))
 
     log_path = run / "log.csv"
@@ -308,7 +327,7 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
     model.train()
     for step in range(start + 1, steps + 1):
         raw = render_batch(windows, sampler.indices(B))
-        batch = to_batch(raw, comp, mcfg, dev)
+        batch = to_batch(raw, enc, mcfg, dev)
         d = flow.draw(mcfg, B, gen).to(dev)
         loss, parts = flow.loss(model, mcfg, batch, d)
         opt.zero_grad(set_to_none=True)
@@ -345,7 +364,7 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
                 e = val_row(row)
                 msg += f"  val(EMA) a {e['loss_action']:.4f}" + (f" v {e['loss_video']:.4f}" if mcfg.video_stream else "")
             if step % per_every == 0 or step == steps:
-                pm = E.periodic(Policy(ema, comp), ev.sub, ev.ref, ev.sz)
+                pm = E.periodic(Policy(ema, enc), ev.sub, ev.ref, ev.sz)
                 row.update(pm)
                 msg += f"  rmse {pm['rmse_steer']:.3f}/{pm['rmse_throttle']:.3f} commit {pm['commit']:.2f}"
             write_row(row)
@@ -371,7 +390,7 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
     train_s = time.time() - t0
     info = {"train_s": round(train_s, 1), "params": n_params(model), "tokens": mcfg.n_tokens,
             "windows_per_s": round(steps * B / max(train_s, 1e-9), 1), "passes": sampler.passes}
-    return ema, comp, ds, ev, info
+    return ema, enc, ds, ev, info
 
 
 def read_log(run: Path) -> list[dict]:
@@ -381,16 +400,17 @@ def read_log(run: Path) -> list[dict]:
 
 def checkpoint_dict(ema: nn.Module, cfg: dict) -> dict:
     return {"state_dict": {k: v.detach().cpu() for k, v in ema.state_dict().items()}, "config": cfg["model"],
-            "compressor": cfg["compressor"], "compressor_card_sha256": cfg["provenance"]["compressor_card_sha256"]}
+            "observation": OBSERVATION, "encoder": cfg["encoder"],
+            "encoder_card_sha256": cfg["provenance"]["encoder_card_sha256"]}
 
 
-def _finish(cfg: dict, run: Path, dev: torch.device, ema: nn.Module, comp: C.Compressor, ds, ev: _Eval,
+def _finish(cfg: dict, run: Path, dev: torch.device, ema: nn.Module, enc, ds, ev: _Eval,
             info: dict) -> None:
     from .policy import Policy
 
     print(f"trained in {info['train_s'] / 60:.1f} min; evaluating …", flush=True)
     torch.save(checkpoint_dict(ema, cfg), run / "checkpoint.pt")
-    policy = Policy(ema, comp)
+    policy = Policy(ema, enc)
     res = E.evaluate(policy, ds, sz=ev.sz, sub=ev.sub, ref=ev.ref, quiet=True)
     s7 = E.step7(read_log(run), policy.config.video_stream)
     verdict = "PASS" if s7["verdict"] == "PASS" and res["verdict"] == "PASS" else "FAIL"
@@ -407,4 +427,4 @@ def _finish(cfg: dict, run: Path, dev: torch.device, ema: nn.Module, comp: C.Com
     print(_rel(run), flush=True)
 
 
-__all__ = ["DEFAULT_RECIPE", "QUICK_STEPS", "REPO", "RUNS_DIR", "make_config", "train"]
+__all__ = ["DEFAULT_RECIPE", "OBSERVATION", "QUICK_STEPS", "REPO", "RUNS_DIR", "make_config", "train"]

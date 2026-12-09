@@ -1,13 +1,16 @@
-"""The world action model as a Policy, its Checkpoints and its CLI (Steps 5–8 SPEC §8, §10, §11).
+"""The world action model as a Policy, its Checkpoints and its CLI (Steps 5–8 SPEC §8, §10, §11; world v2 SPEC §10.3–§10.4).
 
     caffeinate -i uv run python -m wam.policy train [--name NAME] [--steps 32000 | --quick] [--seed 0]
                                                     [--data data/step3-v1] [--set key=value ...] [--cpu]
     caffeinate -i uv run python -m wam.policy train --resume runs/wam/<run>
     uv run python -m wam.policy eval    <run-dir | checkpoint-name> [--json OUT] [--sweeps]
     uv run --group viz python -m wam.policy show <run-dir | checkpoint-name> [--out samples.png]
-    uv run python -m wam.policy promote runs/wam/<run> --name wam-v1[-variant] [--force]
+    uv run python -m wam.policy promote runs/wam/<run> --name NAME [--force]
 
-Step 9 uses `load("wam-v1").act(frame, state.features(), instruction, seed=…)`.
+A Policy sees the Observation only: `load(name).act(observation, seed=…)` with a `toycar.observe.Observation`
+(Frames at t − 6, t − 3, t, the Speed reading, the Instruction). A Checkpoint or Run without the
+`"observation": "v2"` marker (`wam-v1`) loads as a `LegacyPolicy`, a privileged Driver that also reads the true
+State: `act(observation, state_features=…)`.
 """
 
 from __future__ import annotations
@@ -25,9 +28,14 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from toycar.observe import OBS_OFFSETS, Observation
+
 from . import compressor as C
+from . import encoder as Enc
 from . import flow
-from .model import NULL, WAM, ModelConfig
+from .legacy import LABEL as LEGACY_LABEL
+from .legacy import STATE_DIM, LegacyWAM, compressor_card_sha256
+from .model import NULL, OBSERVATION, WAM, ModelConfig
 from .runs import CHECKPOINTS, _now, _read_weights, _rel, data_path
 
 INSTRUCTION_IDS = {"outer": 0, "inner": 1, "any": 2, "null": NULL}
@@ -37,17 +45,58 @@ WATCHED = ("model.py", "flow.py")  # files that define what the weights mean (SP
 @dataclass
 class ActResult:
     actions: np.ndarray  # float32 (B, n_samples, H, 2), raw units, clipped to [−1, 1]
-    latents: Tensor | None  # (B, n_samples, K, 16, 8, 8) normalised; policy.compressor.decode → Frames
+    latents: Tensor | None  # (B, n_samples, K, C, 8, 8) normalised; policy.encoder.decode → Frames
     future_k: np.ndarray  # (K,)
 
 
-class Policy:
-    """A trained WAM (EMA weights) with its frozen compressor."""
+def instruction_ids(instruction, B: int) -> np.ndarray:
+    """Instruction names or ids (one, or a sequence of B) → (B,) int64 ids of outer / inner / any."""
+    def one(v) -> int:
+        if isinstance(v, str):
+            if v not in INSTRUCTION_IDS or v == "null":
+                raise ValueError(f"unknown Instruction {v!r}; known: outer, inner, any")
+            return INSTRUCTION_IDS[v]
+        i = int(v)
+        if not 0 <= i < NULL:
+            raise ValueError(f"Instruction id must be in 0..{NULL - 1}, got {i}")
+        return i
 
-    def __init__(self, model: WAM, compressor: C.Compressor, *, card: dict | None = None, name: str | None = None,
+    if isinstance(instruction, (str, int, np.integer)):
+        return np.full(B, one(instruction), np.int64)
+    ids = [one(v) for v in instruction]
+    if len(ids) != B:
+        raise ValueError(f"{len(ids)} Instructions for a batch of {B}")
+    return np.asarray(ids, np.int64)
+
+
+def _check_observation(obs: Observation) -> int:
+    if not isinstance(obs, Observation):
+        raise TypeError(f"act takes a toycar.observe.Observation, got {type(obs).__name__}")
+    fr = np.asarray(obs.frames)
+    B = fr.shape[0] if fr.ndim == 5 else -1
+    if fr.dtype != np.uint8 or fr.shape[1:] != (len(OBS_OFFSETS), 64, 64, 3):
+        raise ValueError(f"Observation frames must be uint8 (B, {len(OBS_OFFSETS)}, 64, 64, 3), "
+                         f"got {fr.dtype} {fr.shape}")
+    if np.shape(obs.speed) != (B,) or np.shape(obs.instruction) != (B,):
+        raise ValueError(f"Observation speed and instruction must be ({B},), got {np.shape(obs.speed)} and "
+                         f"{np.shape(obs.instruction)}")
+    return B
+
+
+class Policy:
+    """A trained WAM (EMA weights) on the Observation, with its frozen Encoder. Never sees the State."""
+
+    legacy = False
+    privileged = False
+    label = "learned"
+
+    def __init__(self, model: WAM, encoder, *, card: dict | None = None, name: str | None = None,
                  source: Path | None = None, run_config: dict | None = None) -> None:
-        self.compressor = compressor
-        self.device = compressor.device
+        if model.cfg.latent_channels != encoder.grid[0]:
+            raise ValueError(f"the WAM reads {model.cfg.latent_channels}-channel Latents; Encoder "
+                             f"{encoder.name!r} gives {encoder.grid[0]}")
+        self.encoder = encoder
+        self.device = encoder.device
         self.model = model.to(self.device).eval()
         self.config: ModelConfig = model.cfg
         self.card = card
@@ -57,49 +106,30 @@ class Policy:
         self.horizon = self.config.horizon
         self.future_k = self.config.future_k
 
-    def _instr(self, instruction, B: int) -> Tensor:
-        def one(v) -> int:
-            if isinstance(v, str):
-                if v not in INSTRUCTION_IDS:
-                    raise ValueError(f"unknown Instruction {v!r}; known: {list(INSTRUCTION_IDS)}")
-                return INSTRUCTION_IDS[v]
-            i = int(v)
-            if not 0 <= i <= NULL:
-                raise ValueError(f"Instruction id must be in 0..{NULL}, got {i}")
-            return i
-
-        if isinstance(instruction, (str, int, np.integer)):
-            ids = [one(instruction)] * B
-        else:
-            ids = [one(v) for v in instruction]
-            if len(ids) != B:
-                raise ValueError(f"{len(ids)} Instructions for a batch of {B}")
-        return torch.tensor(ids, dtype=torch.long, device=self.device)
-
-    def act(self, frame, state, instruction, *, n_samples: int = 1, n_steps: int = 10, cfg_action: float = 1.0,
+    def act(self, obs: Observation, *, n_samples: int = 1, n_steps: int = 10, cfg_action: float = 1.0,
             cfg_video: float = 1.0, seed: int | torch.Generator | None = None,
             return_latents: bool = False, noise: tuple[Tensor | None, Tensor] | None = None) -> ActResult:
-        """frame uint8 (64,64,3) or (B,64,64,3); state = State.features() (5,) or (B,5); instruction a name or id,
-        or a sequence of B. Each input is repeated n_samples times along the batch.
+        """Action Chunks for a batch of Observations; each is repeated n_samples times along the batch.
 
-        `noise = (x_z, x_a)` of shapes (B·n_samples, K, 16, 8, 8) | None and (B·n_samples, H, 2), row-major
+        `noise = (x_z, x_a)` of shapes (B·n_samples, K, C, 8, 8) | None and (B·n_samples, H, 2), row-major
         (row, sample), replaces the draw from `seed` (Step 9 SPEC §11); ignored by the regression objective."""
+        B = _check_observation(obs)
+        ins = instruction_ids(np.asarray(obs.instruction), B)
+        z = self.encoder.encode(torch.tensor(np.asarray(obs.frames))).clone()  # (B, 3, C, 8, 8)
+        speed = torch.as_tensor(np.asarray(obs.speed, np.float32))
+        return self._act(z, speed, ins, n_samples=n_samples, n_steps=n_steps, cfg_action=cfg_action,
+                         cfg_video=cfg_video, seed=seed, return_latents=return_latents, noise=noise)
+
+    def _act(self, z: Tensor, cond: Tensor, ins: np.ndarray, *, n_samples: int, n_steps: int, cfg_action: float,
+             cfg_video: float, seed, return_latents: bool, noise) -> ActResult:
+        """Sample from encoded inputs: z (B, …) on the device, cond (B, …) and ins (B,) Instruction ids."""
         if noise is not None and seed is not None:
             raise ValueError("pass either noise or seed, not both")
-        fr = torch.from_numpy(np.ascontiguousarray(frame)) if isinstance(frame, np.ndarray) else frame
-        if fr.dim() == 3:
-            fr = fr[None]
-        st = torch.as_tensor(np.asarray(state, np.float32) if not isinstance(state, Tensor) else state,
-                             dtype=torch.float32)
-        if st.dim() == 1:
-            st = st[None]
-        B = fr.shape[0]
-        if tuple(st.shape) != (B, 5):
-            raise ValueError(f"state must be (5,) or ({B}, 5), got {tuple(st.shape)}")
         if n_samples < 1:
             raise ValueError(f"n_samples must be ≥ 1, got {n_samples}")
-        ins = self._instr(instruction, B)
-        obs = self.compressor.encode(fr).clone()
+        B = z.shape[0]
+        ins_t = torch.as_tensor(ins, dtype=torch.long, device=self.device)
+        cond = cond.to(self.device)
         rep = lambda x: x.repeat_interleave(n_samples, 0)  # noqa: E731
         if noise is not None:
             g = None
@@ -109,38 +139,74 @@ class Policy:
             g = torch.Generator()
             g.manual_seed(int(seed)) if seed is not None else g.seed()
         if self.config.objective == "regression":  # deterministic: one pass per input, identical copies
-            z, a_n = self.sample(obs, st.to(self.device), ins, n_steps=n_steps, cfg_action=cfg_action,
-                                 cfg_video=cfg_video, generator=g)
+            zf, a_n = self.sample(z, cond, ins_t, n_steps=n_steps, cfg_action=cfg_action, cfg_video=cfg_video,
+                                  generator=g)
             a_n = rep(a_n)
         else:
             if noise is not None:
                 flow.check_noise(self.config, B * n_samples, noise)
-            z, a_n = self.sample(rep(obs), rep(st.to(self.device)), rep(ins), n_steps=n_steps,
-                                 cfg_action=cfg_action, cfg_video=cfg_video, generator=g, noise=noise)
+            zf, a_n = self.sample(rep(z), rep(cond), rep(ins_t), n_steps=n_steps, cfg_action=cfg_action,
+                                  cfg_video=cfg_video, generator=g, noise=noise)
         acts = flow.denormalise(a_n, self.config).clamp(-1, 1)
         acts = acts.reshape(B, n_samples, self.horizon, 2).float().cpu().numpy()
         lat = None
-        if return_latents and z is not None:
-            lat = z.reshape(B, n_samples, *z.shape[1:])
+        if return_latents and zf is not None:
+            lat = zf.reshape(B, n_samples, *zf.shape[1:])
         return ActResult(acts, lat, self.future_k.copy())
 
     @torch.no_grad()
-    def sample(self, obs_z: Tensor, state: Tensor, instr: Tensor, *, n_steps: int = 10, cfg_action: float = 1.0,
+    def sample(self, obs_z: Tensor, speed: Tensor, instr: Tensor, *, n_steps: int = 10, cfg_action: float = 1.0,
                cfg_video: float = 1.0, generator: torch.Generator | None = None,
                noise: tuple[Tensor | None, Tensor] | None = None) -> tuple[Tensor | None, Tensor]:
-        """(B,16,8,8), (B,5), (B,) long → (future Latents (B,K,16,8,8) normalised | None, actions (B,H,2) normalised)."""
-        return flow.sample(self.model, self.config, obs_z.to(self.device), state.to(self.device),
+        """obs_z (B,3,C,8,8), speed (B,), instr (B,) long → (future Latents (B,K,C,8,8) normalised | None,
+        actions (B,H,2) normalised)."""
+        return flow.sample(self.model, self.config, obs_z.to(self.device), speed.to(self.device),
                            instr.to(self.device), n_steps=n_steps, cfg_action=cfg_action, cfg_video=cfg_video,
                            generator=generator, noise=noise)
 
 
-# -- Checkpoints (SPEC §10) -----------------------------------------------------------------
-def _build(ck: dict, where: str) -> WAM:
+class LegacyPolicy(Policy):
+    """A frozen v1 Checkpoint (`wam-v1`): reads the current Frame and the true State's features. Privileged;
+    every report labels it "privileged (legacy State input)" (world v2 SPEC §10.4)."""
+
+    legacy = True
+    privileged = True
+    label = LEGACY_LABEL
+
+    def __init__(self, model: LegacyWAM, compressor: C.Compressor, **kw) -> None:
+        if not isinstance(model, LegacyWAM):
+            raise TypeError("LegacyPolicy wraps a wam.legacy.LegacyWAM")
+        super().__init__(model, compressor, **kw)
+
+    def act(self, obs: Observation, *, state_features, n_samples: int = 1, n_steps: int = 10,
+            cfg_action: float = 1.0, cfg_video: float = 1.0, seed: int | torch.Generator | None = None,
+            return_latents: bool = False, noise: tuple[Tensor | None, Tensor] | None = None) -> ActResult:
+        """As `Policy.act`, on `obs.frames[:, -1]` and `state_features` (B, 5) = State.features() of the true
+        State; the Speed reading is not used."""
+        B = _check_observation(obs)
+        st = torch.as_tensor(np.asarray(state_features, np.float32))
+        if st.dim() == 1:
+            st = st[None]
+        if tuple(st.shape) != (B, STATE_DIM):
+            raise ValueError(f"state_features must be ({STATE_DIM},) or ({B}, {STATE_DIM}), got {tuple(st.shape)}")
+        ins = instruction_ids(np.asarray(obs.instruction), B)
+        z = self.encoder.encode(torch.tensor(np.asarray(obs.frames)[:, -1])).clone()  # (B,16,8,8)
+        return self._act(z, st, ins, n_samples=n_samples, n_steps=n_steps, cfg_action=cfg_action,
+                         cfg_video=cfg_video, seed=seed, return_latents=return_latents, noise=noise)
+
+    @torch.no_grad()
+    def sample(self, obs_z: Tensor, state: Tensor, instr: Tensor, **kw) -> tuple[Tensor | None, Tensor]:
+        """obs_z (B,16,8,8), state features (B,5), instr (B,) long → as `Policy.sample`."""
+        return super().sample(obs_z, state, instr, **kw)
+
+
+# -- Checkpoints (SPEC §10; world v2 SPEC §10.4) --------------------------------------------
+def _build(ck: dict, where: str, cls: type[WAM] = WAM) -> WAM:
     try:
         cfg = ModelConfig.from_dict(ck["config"])
+        model = cls(cfg)
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"{where}: config does not build: {exc}") from None
-    model = WAM(cfg)
     try:
         model.load_state_dict(ck["state_dict"])
     except RuntimeError as exc:
@@ -148,11 +214,16 @@ def _build(ck: dict, where: str) -> WAM:
     return model
 
 
-def load(name: str | Path, device: str | torch.device | None = None, *, root: Path = CHECKPOINTS) -> Policy:
-    """A Policy from `root/<name>/` (model.pt + card.json) or a Run directory (checkpoint.pt + config.json).
-    EMA weights; the compressor is loaded from `root` by the name recorded with the weights."""
-    from .train import compressor_card_sha256
+def is_v2(meta: dict | None) -> bool:
+    """Whether a card.json / config.json carries the world v2 Observation marker."""
+    return (meta or {}).get("observation") == OBSERVATION
 
+
+def load(name: str | Path, device: str | torch.device | None = None, *,
+         root: Path = CHECKPOINTS) -> Policy | LegacyPolicy:
+    """A Policy from `root/<name>/` (model.pt + card.json) or a Run directory (checkpoint.pt + config.json).
+    EMA weights; the Encoder (or a legacy Checkpoint's compressor) is loaded from `root` by the name recorded
+    with the weights. Without the `"observation": "v2"` marker it is a `LegacyPolicy`."""
     p, root = Path(name), Path(root)
     card = run_config = None
     if p.is_dir() and (p / "checkpoint.pt").exists():
@@ -167,12 +238,26 @@ def load(name: str | Path, device: str | torch.device | None = None, *, root: Pa
         card = json.loads((d / "card.json").read_text())
         ck = _read_weights(d / "model.pt")
         where, pname, p = str(d), str(name), d
+    v2 = is_v2(card if card is not None else run_config)
+    if v2 != (ck.get("observation") == OBSERVATION):
+        raise ValueError(f"{where}: the weights and the {'card' if card is not None else 'Run config'} disagree "
+                         "on the Observation marker")
+    kw = dict(card=card, name=pname, source=p, run_config=run_config)
+    if not v2:
+        model = _build(ck, where, LegacyWAM)
+        comp_name = ck["compressor"]
+        if compressor_card_sha256(comp_name, root) != ck["compressor_card_sha256"]:
+            raise ValueError(f"{where}: compressor {comp_name!r} in {root} is not the one these weights were "
+                             "trained with (card.json sha256 mismatch)")
+        # No code-hash warning: the v1 network's code moved on by design, and the §13 reproduction of the
+        # recorded metrics is what pins these weights' meaning.
+        return LegacyPolicy(model, C.load(comp_name, device, root=root), **kw)
+
     model = _build(ck, where)
-    comp_name = ck["compressor"]
-    have = compressor_card_sha256(comp_name, root)
-    if have != ck["compressor_card_sha256"]:
-        raise ValueError(f"{where}: compressor {comp_name!r} in {root} is not the one these weights were trained "
-                         "with (card.json sha256 mismatch)")
+    enc_name = ck["encoder"]
+    if Enc.card_sha256(Enc.card_of(enc_name, root)) != ck["encoder_card_sha256"]:
+        raise ValueError(f"{where}: Encoder {enc_name!r} in {root} is not the one these weights were trained "
+                         "with (card sha256 mismatch)")
     if card is not None:
         from .train import code_sha256
 
@@ -181,12 +266,12 @@ def load(name: str | Path, device: str | torch.device | None = None, *, root: Pa
         if changed:
             warnings.warn(f"Checkpoint {name!r}: {', '.join('src/wam/' + f for f in changed)} changed since it was "
                           "trained (code_sha256 differs); the weights still load", stacklevel=2)
-    comp = C.load(comp_name, device, root=root)
-    return Policy(model, comp, card=card, name=pname, source=p, run_config=run_config)
+    return Policy(model, Enc.load(enc_name, device=device, root=root), **kw)
 
 
 def promote(run: Path, name: str, *, force: bool = False, root: Path = CHECKPOINTS) -> Path:
-    """Copy a finished Run's EMA weights to `root/<name>/` with its card. Never overwrites."""
+    """Copy a finished Run's EMA weights to `root/<name>/` with its card. Never overwrites. Only Runs on the
+    Observation: v1 Checkpoints are frozen (world v2 SPEC §13)."""
     run, root = Path(run), Path(root)
     dest = root / name
     if dest.exists():
@@ -195,6 +280,8 @@ def promote(run: Path, name: str, *, force: bool = False, root: Path = CHECKPOIN
         if not (run / f).exists():
             raise FileNotFoundError(f"{run} is not a finished Run (missing {f})")
     cfg = json.loads((run / "config.json").read_text())
+    if not is_v2(cfg):
+        raise ValueError(f"{run} is a legacy (State-input) Run; v1 Checkpoints are frozen and not promoted")
     metrics = json.loads((run / "metrics.json").read_text())
     verdict = metrics["verdict"]
     if verdict != "PASS" and not force:
@@ -202,10 +289,11 @@ def promote(run: Path, name: str, *, force: bool = False, root: Path = CHECKPOIN
     _build(_read_weights(run / "checkpoint.pt"), str(run))
     prov = cfg["provenance"]
     card = {
-        "name": name, "created": _now(), "source_run": _rel(run),
+        "name": name, "created": _now(), "source_run": _rel(run), "observation": OBSERVATION,
         "config": cfg["model"],
-        "recipe": {k: v for k, v in cfg.items() if k not in ("model", "provenance", "resumes", "created")},
-        **{k: prov[k] for k in ("compressor", "compressor_card_sha256", "dataset", "manifest_sha256", "git_commit",
+        "recipe": {k: v for k, v in cfg.items()
+                   if k not in ("model", "provenance", "resumes", "created", "observation")},
+        **{k: prov[k] for k in ("encoder", "encoder_card_sha256", "dataset", "manifest_sha256", "git_commit",
                                 "git_dirty", "code_sha256", "torch_version", "device")},
         "metrics": {k: metrics.get(k) for k in ("step7", "gates", "general", "fork", "report")},
         "thresholds": metrics.get("thresholds"), "verdict": verdict, "forced": bool(force and verdict != "PASS"),

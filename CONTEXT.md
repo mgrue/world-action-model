@@ -161,11 +161,11 @@ One training run's scratch directory under `runs/` (config, logs, metrics, conta
 _Avoid_: experiment, job
 
 **Token**:
-One d-dimensional vector in the world action model's input sequence: a 2×2 patch of one Frame's Latent (64 values), the State, the Instruction, or one Action.
+One d-dimensional vector in the world action model's input sequence: a 2×2 patch of one Frame's Latent (4·C values), the Speed reading (the sensor Token), the Instruction, or one Action. The world v2 WAM has 194: 48 observed-Frame Tokens (t − 6, t − 3, t), 1 sensor, 1 Instruction, 128 future-Frame, 16 Action. Legacy v1 Checkpoints have a State Token in place of the sensor and one observed Frame (162).
 _Avoid_: patch (when meaning the projected vector), embedding
 
 **Stream**:
-All Tokens of one kind in a Window's sequence, sharing an input projection and (if predicted) an output head: observed Frame, State, Instruction, future Frame, Action.
+All Tokens of one kind in a Window's sequence, sharing an input projection and (if predicted) an output head: observed Frames, sensor, Instruction, future Frame, Action (legacy v1: State in place of sensor).
 _Avoid_: modality, channel
 
 **Chunk**:
