@@ -227,6 +227,14 @@ _Avoid_: speed (that is the State's v), odometry
 The Frames rendered for Ticks before 0, so every Tick has a full Observation: the car coasting straight back from its first State (same heading and speed, moved back v · DT · k along the heading). Used for dataset Windows and closed-loop resets alike.
 _Avoid_: padding, warm-up
 
+**Track-relative labels**:
+The car's pose relative to the road, measured from the nearest Route in the episode's Direction of travel: **lateral offset** (m, + = right of travel), **relative heading** (θ minus the travel tangent, in (−180°, 180°]), branch, and **curvature ahead** (mean signed curvature over the next 10 m, + = turning right). Privileged; the world v2 Pose readout reads them instead of absolute x, y, heading.
+_Avoid_: lane offset, cross-track error (when meaning these labels), absolute pose (that is x, y, θ)
+
+**Outward offset**:
+In the closed loop, the lateral offset on an arc signed toward the outside of the curve (+ = drifting outward, − = cutting the corner).
+_Avoid_: drift (too vague)
+
 **Privileged**:
 Known to the simulator but never a model input: State, Track parameters, track-relative labels, Station, Branch, Planned branch, Direction, the Look spec. Used for labels, readouts and evaluation, and by the Expert and Saboteurs, which stay privileged Drivers.
 _Avoid_: ground truth (when meaning the input boundary)
