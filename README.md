@@ -121,6 +121,15 @@ uv run python -m wam.compressor promote runs/vae/<run> --name vae-v2         # C
 
 On Dataset v2 (`--data data/step3-v2`), `eval` also scores the eight held-out Look Probes (5 % unreadable allowed; `wedge_nose` gates on heading only) next to the v1 colour Probes. On `data/step3-v1` it reproduces the Step 4 numbers exactly.
 
+The **Track-relative readout** (world v2) asks whether any frozen Encoder's Latents say where the car sits relative to the road. It fits small MLP heads on 65,536 Displaced train Frames and scores held-out Tracks and Looks (lateral p95 ≤ 0.25 m, p99 ≤ 0.5 m; relative heading p95 ≤ 8°, p99 ≤ 16°). It needs Dataset v2:
+
+```sh
+uv run python -m wam.readout eval vae-v1 --split val     # development; prints the table, no verdict
+uv run python -m wam.readout eval vae-v1                 # test split: exit 0 on PASS, 1 on FAIL
+```
+
+It writes `runs/readout/<YYYYMMDD-HHMM>-<encoder>/` (`report.md`, `metrics.json`, `heads.pt`, `config.json`).
+
 Loading `vae-v1` prints a warning that `src/wam/compressor.py` changed since it was trained. That is expected: shared helpers were moved out of that file afterwards. The weights are unaffected.
 
 ### Steps 5–8: the world action model `wam-v1`
@@ -194,6 +203,7 @@ src/wam/             models (PyTorch)
   compressor.py      Step 4 VAE: train / eval / show / promote, load / encode / decode (the `vae` Encoder kind)
   encoder.py         world v2 Encoder protocol: load any frozen Encoder by its card's kind, Latent normalisation
   data.py            world v2 training samplers: Frames, Clips (the IDM pair), Windows; train Look only
+  readout.py         world v2 Track-relative readout: fit heads on a frozen Encoder, the gate table and verdict
   carcheck.py        car-visibility check: is the car's position and heading readable in a Frame? (lit Look colours)
   runs.py            Run directories and provenance helpers
   model.py           ModelConfig, token layout, RoPE, transformer blocks, WAM network
