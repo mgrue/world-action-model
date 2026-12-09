@@ -11,6 +11,7 @@ the statistics in its card. `vae-v1` keeps its Step 4 statistics as a frozen art
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -64,6 +65,14 @@ def card_of(name: str | Path, root: Path = CHECKPOINTS) -> dict:
     if not f.exists():
         raise FileNotFoundError(f"no Encoder Checkpoint {str(name)!r} in {root} (card.json missing)")
     return json.loads(f.read_text())
+
+
+def card_sha256(card: dict | None) -> str:
+    """The identity of an Encoder's card: SHA-256 of its canonical JSON (sorted keys, compact). Readouts
+    (and later WAMs) store it and refuse an Encoder whose card differs."""
+    if card is None:
+        raise ValueError("this Encoder has no card, so nothing can be tied to it")
+    return hashlib.sha256(json.dumps(card, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def load(name: str | Path, *, device: str | torch.device | None = None, root: Path = CHECKPOINTS) -> Encoder:
