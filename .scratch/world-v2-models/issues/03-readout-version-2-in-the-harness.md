@@ -1,7 +1,7 @@
 # Readout version 2 in the harness
 
 Labels: wayfinder:task
-Status: open
+Status: closed
 Assignee: mgrue
 Blocked by:
 Parent: ../MAP.md
@@ -64,3 +64,36 @@ This is a task: the recipe is decided. It unblocks the threshold decision. The p
   - trained per target, the pixel CNN stalled on offset and nose (loss stays 1.0); the **joint** head fixes that, so keep it joint;
   - head fit ≈ 5 min on MPS for 8,000 steps, plus ≈ 1 min encoding 131 k Frames.
 - The pixel CNN positive control isn't part of the harness. It stays a prototype fact.
+
+### Resolution (2026-12-10)
+
+Done: readout version 2 is in `wam.readout`, with tests and the SPEC amended. Numbers in [prototypes/03-readout-v2/RESULTS.md](../prototypes/03-readout-v2/RESULTS.md).
+
+**What was built:**
+- `RECIPE = {"version": 2, …}` next to `THRESHOLDS` (still version 1), written to `config.json`, `metrics.json` and the verdict line. `gate_targets`, `derive`, `GateHead`, `parts`. `heads.pt` format 2; `Readout.load` refuses any other format.
+- The gate head trains on all 131,072 Frames on the Encoder's device. The version 1 flat MLPs and the ridge train on the **first 65,536 Frames** of the same draw, so their rows reproduce the pre-change harness **bit for bit** (checked on `vae-v2` and `vae-v1`). The ridge λ rule keeps the version 1 scales (0.25 m / 8°) whatever the thresholds become.
+- Report: a "readout version 1 (flat MLP, gate cell)" row and a gate-head parts table for every cell (nose accuracy, car- and road-axis errors, |offset| error, lateral with the true direction).
+- SPEC §11.1–§11.3 and §16 amended, with dated notes pointing at ticket 02.
+- Two corrections to this ticket's spec:
+  - the head has **8** output columns, not 7 (2 + 2 + 2 + 2, as in the prototype);
+  - the loss is the MSE over all columns (the prototype's scale), not a sum over columns.
+
+**Check:**
+- Tests: 20 in `tests/test_wam_readout.py` (derive ∘ gate_targets inverts the labels, the nose picks the travel direction, seeded determinism, save / load round trip, format 1 refused, flat heads independent of `n_train`, `RECIPE` pinned). Full suite: 287 passed.
+- val, gate cell (p50 / p95 / p99):
+
+  | | lateral (m) | rel. heading (°) | nose |
+  |---|---|---|---|
+  | `vae-v2` | 0.225 / 2.787 / 3.652 | 6.5 / 23.0 / 48.2 | 85.4 % |
+  | `vae-v1` | 0.702 / 3.149 / 3.647 | 15.0 / 30.9 / 57.0 | 54.9 % |
+  | predict-0 | 0.978 / 1.913 / 2.038 | 15.1 / 29.6 / 58.2 | — |
+
+  This matches the prototype (`vae-v2` 0.23 m / 6.6° / 84.7 %). `vae-v2` with the true travel direction reads lateral at 0.614 m p95.
+- v1 regression: `vae-v1` on displaced v1 Frames reads 0.067 m / 2.45° p95 (flat MLP 0.113 m / 4.0°). Nose 100 %.
+- Certificate check 6: PASS, 16 / 16 cells (`runs/certify/20261210-1820-partial`, 722 s).
+- Wall time: fit ≈ 10.5 min (encoding 131 k Frames ≈ 7 min, flat MLPs ≈ 1 min, gate head 150 s) + val eval ≈ 1–1.5 min, so **≈ 12 min per Encoder**.
+- `test` untouched.
+
+**For the next tickets:**
+- [Readout threshold revision](04-readout-threshold-revision.md) now has harness numbers. The head costs 150 s per 8,000 steps, so a larger step budget is cheap; encoding is the real cost of more Frames (≈ 3.5 min per 65 k).
+- On Look Probes, `vae-v2`'s nose drops to 73 % (`cyan_car`, `white_road`), and its axes degrade on textured grass (`checker_grass` car axis p95 56°). That is input for [An Encoder that keeps the nose](05-an-encoder-that-keeps-the-nose.md).

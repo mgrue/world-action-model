@@ -1,15 +1,22 @@
-"""Track-relative readout of a frozen Encoder (world v2 SPEC §11): does a Latent grid say where the car is
-relative to the road?
+"""Track-relative readout of a frozen Encoder (world v2 SPEC §11, readout version 2): does a Latent grid say
+where the car is relative to the road?
 
-    ro = readout.fit(enc, ds)                        # 65,536 Displaced train Frames, train Look; 5 MLPs + ridge
-    p = ro.predict(latents)                          # (N, C, 8, 8) → lateral_m, rel_heading, branch, … (+ ridge_…)
+    ro = readout.fit(enc, ds)                        # 131,072 Displaced train Frames, train Look
+    p = ro.predict(latents)                          # (N, C, 8, 8) → lateral_m, rel_heading, branch, … (+ flat_…, ridge_…)
     res = readout.evaluate(enc, ro, ds, "test")      # the §11.3 table and the verdict
 
     uv run python -m wam.readout eval vae-v1 [--split val|test] [--n-train N]
 
+Readout version 2 (`RECIPE`): the gate is one joint conv head over the (C, 8, 8) grid that predicts
+decomposed, frame-coordinate targets (car axis, road axis, centreline → car offset, nose); lateral and
+relative heading are derived from them (`derive`). The version 1 flat MLPs and the ridge stay, report-only,
+on the first 65,536 of the same Frames: branch, curvature ahead and absolute pose, plus a "readout version 1
+(flat MLP)" row for lateral and relative heading.
+
 `predict` depends only on the Latents, so it can score imagined future Latents too. A Readout is tied to
-its Encoder's card hash and refuses any other Encoder. The gate is the MLP on held-out Tracks × training
-Looks; held-out Looks, Probes, ridge and the predict-0 baseline are reported only. Verdicts are on `test`.
+its Encoder's card hash and refuses any other Encoder. The gate is the conv head on held-out Tracks ×
+training Looks; held-out Looks, Probes, the flat MLPs, ridge and the predict-0 baseline are reported only.
+Verdicts are on `test`.
 """
 
 from __future__ import annotations
@@ -45,23 +52,34 @@ from .runs import CHECKPOINTS, _git_info, _new_run_dir, _now, _rel, _sha256, dat
 
 THRESHOLDS = {"version": 1, "lateral_p95_m": 0.25, "lateral_p99_m": 0.5, "rel_heading_p95_deg": 8.0,
               "rel_heading_p99_deg": 16.0}
+# Readout version 2 (world v2 models ticket 02, "Readout recipe on random Tracks"): frozen together with
+# THRESHOLDS version 2, once (SPEC §16).
+RECIPE = {"version": 2, "gate_head": "decomposed joint conv", "n_train": 131_072, "head_steps": 8000,
+          "targets": ["car_axis", "road_axis", "offset", "nose"], "flat_n_train": 65_536, "flat_steps": 4000}
 GATE = (("lateral_p95_m", "lateral_m", "p95"), ("lateral_p99_m", "lateral_m", "p99"),
         ("rel_heading_p95_deg", "rel_heading_deg", "p95"), ("rel_heading_p99_deg", "rel_heading_deg", "p99"))
 
-N_TRAIN = 65_536
+N_TRAIN = RECIPE["n_train"]
+FLAT_N_TRAIN = RECIPE["flat_n_train"]  # version 1 heads: the first 65,536 of the same draw, the §11.2 Frames
 TRAIN_STREAM = 13  # world v2 SPEC §18 C12
 MLP_HIDDEN = 512
-MLP_STEPS = 4000
+MLP_STEPS = RECIPE["flat_steps"]
+HEAD_STEPS = RECIPE["head_steps"]
+HEAD_WIDTH = 128
+HEAD_POOL = 4  # attention-pooling heads
+HEAD_HIDDEN = 256
+HEAD_CHUNK = 2048  # predict batch
 MLP_BATCH = 256
 MLP_LR = 1e-3
 MLP_WD = 1e-4
 LAMBDAS = (1e-2, 1e-1, 1.0, 10.0, 100.0, 1e3, 1e4)
 HOLDOUT_FRAC = 0.2  # of the train episodes, for the ridge λ choice
+RIDGE_RULE = (0.25, 8.0)  # the ridge λ rule's lateral / heading p95 scales: thresholds version 1, kept fixed
 ENCODE_CHUNK = 1024
 EVAL_FLUSH = 512  # picks rendered before they are encoded and scored
 RUNS_DIR = Path("runs/readout")
 
-# Label groups, one MLP each (SPEC §11.2); the ridge fits all columns at once, in this order.
+# Version 1 label groups, one flat MLP each (SPEC §11.2); the ridge fits all columns at once, in this order.
 GROUPS: dict[str, int] = {"lateral": 1, "rel_heading": 2, "branch": 3, "curvature": 1, "absolute": 4}
 BRANCH_CLASSES = (0, 1, -1)  # class index → label branch id: outer, inner, shared
 
@@ -80,6 +98,11 @@ PICK_STREAMS = {"heldout": EVAL_PICK_STREAMS["heldout_cells"], "train": EVAL_PIC
 
 def _wrap(a: np.ndarray) -> np.ndarray:
     return (np.asarray(a, np.float64) + np.pi) % (2 * np.pi) - np.pi
+
+
+def _wrap_half(a: np.ndarray) -> np.ndarray:
+    """Angles mod π, into (−π/2, π/2]."""
+    return np.pi / 2 - (np.pi / 2 - np.asarray(a, np.float64)) % np.pi
 
 
 class _Progress:
@@ -113,6 +136,34 @@ def targets(labels: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         "curvature": np.asarray(labels["curvature_ahead"], np.float64)[:, None],
         "absolute": np.c_[labels["x"], labels["y"], np.cos(th), np.sin(th)].astype(np.float64),
     }
+
+
+# Readout version 2 gate targets: four local parts in frame coordinates, two columns each.
+GATE_TARGETS: dict[str, int] = {"car_axis": 2, "road_axis": 2, "offset": 2, "nose": 2}
+GATE_COLS = sum(GATE_TARGETS.values())
+
+
+def gate_targets(labels: dict[str, np.ndarray]) -> np.ndarray:
+    """The (n, 8) float64 gate-head targets (θ = `theta`, τ = θ − `rel_heading`, lat = `lateral_m`): car axis
+    (cos 2θ, sin 2θ), road axis (cos 2τ, sin 2τ), offset (−lat · sin τ, lat · cos τ) in m, nose (cos θ, sin θ)."""
+    th = np.asarray(labels["theta"], np.float64)
+    tau = th - np.asarray(labels["rel_heading"], np.float64)
+    lat = np.asarray(labels["lateral_m"], np.float64)
+    return np.c_[np.cos(2 * th), np.sin(2 * th), np.cos(2 * tau), np.sin(2 * tau),
+                 -lat * np.sin(tau), lat * np.cos(tau), np.cos(th), np.sin(th)]
+
+
+def derive(cols: np.ndarray) -> dict[str, np.ndarray]:
+    """Gate-head outputs (n, 8), as `gate_targets` → predictions: `rel_heading` = car axis − road axis in
+    (−π/2, π/2]; `lateral_m` = offset · the right-hand normal of τ̂, the road-axis direction within 90° of the
+    predicted nose. Also the parts: `car_axis`, `road_axis` (rad, mod π), `nose_theta`, `offset_x`, `offset_y`."""
+    c = np.asarray(cols, np.float64)
+    car = np.arctan2(c[:, 1], c[:, 0]) / 2
+    road = np.arctan2(c[:, 3], c[:, 2]) / 2
+    nose = np.arctan2(c[:, 7], c[:, 6])
+    tau = np.where(np.cos(road - nose) >= 0, road, road + np.pi)
+    return {"lateral_m": -c[:, 4] * np.sin(tau) + c[:, 5] * np.cos(tau), "rel_heading": _wrap_half(car - road),
+            "car_axis": car, "road_axis": road, "nose_theta": nose, "offset_x": c[:, 4], "offset_y": c[:, 5]}
 
 
 def _decode(cols: dict[str, np.ndarray], prefix: str = "") -> dict[str, np.ndarray]:
@@ -173,6 +224,56 @@ def _train_mlp(Xs: Tensor, Y: np.ndarray, seed: int, steps: int) -> tuple[nn.Seq
     return net, mu, sd
 
 
+class GateHead(nn.Module):
+    """Readout version 2's gate head: per-channel standardised (C, 8, 8) grid + 2 coordinate channels →
+    3 × [Conv3×3 → 128, GELU] → attention pooling (4 heads, softmax over the 64 cells, 4 × 32 values) →
+    Linear 128 → 256, GELU → Linear 256 → 8."""
+
+    def __init__(self, channels: int, out: int = GATE_COLS) -> None:
+        super().__init__()
+        layers, c = [], channels + 2
+        for _ in range(3):
+            layers += [nn.Conv2d(c, HEAD_WIDTH, 3, padding=1), nn.GELU()]
+            c = HEAD_WIDTH
+        self.trunk = nn.Sequential(*layers)
+        self.att = nn.Conv2d(HEAD_WIDTH, HEAD_POOL, 1)
+        self.val = nn.Conv2d(HEAD_WIDTH, HEAD_WIDTH, 1)
+        self.mlp = nn.Sequential(nn.Linear(HEAD_WIDTH, HEAD_HIDDEN), nn.GELU(), nn.Linear(HEAD_HIDDEN, out))
+
+    def forward(self, x: Tensor) -> Tensor:
+        B, _, H, W = x.shape
+        yy, xx = torch.meshgrid(torch.linspace(-1, 1, H, device=x.device), torch.linspace(-1, 1, W, device=x.device),
+                                indexing="ij")
+        h = self.trunk(torch.cat([x, torch.stack([xx, yy])[None].expand(B, 2, H, W)], 1))
+        a = self.att(h).flatten(2).softmax(-1)  # (B, heads, cells)
+        v = self.val(h).flatten(2).view(B, HEAD_POOL, HEAD_WIDTH // HEAD_POOL, H * W)
+        return self.mlp((v * a[:, :, None]).sum(-1).reshape(B, HEAD_WIDTH))
+
+
+def _train_gate_head(Zs: Tensor, Y: np.ndarray, seed: int, steps: int) -> tuple[GateHead, np.ndarray, np.ndarray]:
+    """The joint gate head on per-channel standardised grids `Zs` (on the training device): targets
+    standardised per column, MSE over all columns (the prototype's scale), AdamW, cosine schedule, seeded batches."""
+    torch.manual_seed(seed)
+    dev = Zs.device
+    mu, sd = Y.mean(0), Y.std(0) + 1e-6
+    yt = torch.tensor((Y - mu) / sd, dtype=torch.float32, device=dev)
+    net = GateHead(Zs.shape[1], Y.shape[1]).to(dev)
+    opt = torch.optim.AdamW(net.parameters(), MLP_LR, weight_decay=MLP_WD)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps)
+    g = torch.Generator().manual_seed(seed)
+    for _ in range(steps):
+        idx = torch.randint(len(Zs), (MLP_BATCH,), generator=g).to(dev)
+        loss = ((net(Zs[idx]) - yt[idx]) ** 2).mean()  # over columns too, as the prototype
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        sched.step()
+    net.eval()
+    for p in net.parameters():
+        p.requires_grad_(False)
+    return net, mu, sd
+
+
 def _gram(Xs: np.ndarray, Y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(Xbᵀ Xb, Xbᵀ Y) with a bias column, in float64, accumulated in chunks."""
     D = Xs.shape[1] + 1
@@ -195,21 +296,25 @@ def _ridge_apply(Xs: np.ndarray, W: np.ndarray) -> np.ndarray:
 
 
 def _gate_score(pred: dict[str, np.ndarray], lab: dict[str, np.ndarray]) -> float:
-    """The ridge λ rule: lateral p95 / bar + relative heading p95 / bar."""
+    """The ridge λ rule: lateral p95 / 0.25 m + relative heading p95 / 8° (the version 1 bars, fixed)."""
     lat = np.abs(pred["lateral_m"] - lab["lateral_m"])
     head = np.degrees(np.abs(_wrap(pred["rel_heading"] - lab["rel_heading"])))
-    return float(np.percentile(lat, 95)) / THRESHOLDS["lateral_p95_m"] + \
-        float(np.percentile(head, 95)) / THRESHOLDS["rel_heading_p95_deg"]
+    return float(np.percentile(lat, 95)) / RIDGE_RULE[0] + float(np.percentile(head, 95)) / RIDGE_RULE[1]
 
 
 # -- the Readout -----------------------------------------------------------------------------
+HEADS_FORMAT = 2  # heads.pt format: 2 = readout version 2
+
+
 class Readout:
-    """Frozen heads over one Encoder's flattened (C, 8, 8) Latents: an MLP per label group (the gate) and
-    one ridge over all groups (reported)."""
+    """Frozen heads over one Encoder's (C, 8, 8) Latents: the version 2 gate head (lateral and relative
+    heading, derived), and the version 1 flat MLPs per label group plus one ridge over all groups (reported)."""
 
     def __init__(self, *, encoder_card_sha256: str, encoder_name: str | None, grid: Sequence[int],
                  x_mu: np.ndarray, x_sd: np.ndarray, heads: dict[str, tuple[nn.Module, np.ndarray, np.ndarray]],
-                 ridge_w: np.ndarray, ridge_lambda: float, majority_branch: int, meta: dict) -> None:
+                 ridge_w: np.ndarray, ridge_lambda: float, majority_branch: int,
+                 gate: tuple[GateHead, np.ndarray, np.ndarray], ch_mu: np.ndarray, ch_sd: np.ndarray,
+                 meta: dict) -> None:
         self.encoder_card_sha256 = encoder_card_sha256
         self.encoder_name = encoder_name
         self.grid = tuple(int(g) for g in grid)
@@ -219,25 +324,45 @@ class Readout:
         self.ridge_w = np.asarray(ridge_w, np.float64)
         self.ridge_lambda = float(ridge_lambda)
         self.majority_branch = int(majority_branch)
+        self.gate = gate
+        self.ch_mu = np.asarray(ch_mu, np.float32)
+        self.ch_sd = np.asarray(ch_sd, np.float32)
         self.meta = meta
 
-    def _standardise(self, latents: np.ndarray | Tensor) -> np.ndarray:
+    def _grid(self, latents: np.ndarray | Tensor) -> np.ndarray:
         z = latents.detach().cpu().numpy() if isinstance(latents, Tensor) else np.asarray(latents)
         if tuple(z.shape[1:]) != self.grid:
             raise ValueError(f"latents must be (N, {', '.join(map(str, self.grid))}), got {tuple(z.shape)}")
-        return (z.reshape(len(z), -1).astype(np.float32) - self.x_mu) / self.x_sd
+        return z.astype(np.float32, copy=False)
+
+    def predict_gate(self, latents: np.ndarray | Tensor) -> np.ndarray:
+        """(N, C, 8, 8) Latents → the gate head's (N, 8) outputs in target units (as `gate_targets`)."""
+        z = self._grid(latents)
+        net, mu, sd = self.gate
+        dev = next(net.parameters()).device
+        zs = (z - self.ch_mu[:, None, None]) / self.ch_sd[:, None, None]
+        with torch.no_grad():
+            out = [net(torch.from_numpy(zs[i : i + HEAD_CHUNK]).to(dev)).cpu().numpy()
+                   for i in range(0, len(zs), HEAD_CHUNK)]
+        out_ = np.concatenate(out) if out else np.empty((0, len(mu)), np.float32)
+        return out_.astype(np.float64) * sd + mu
 
     def predict(self, latents: np.ndarray | Tensor) -> dict[str, np.ndarray]:
-        """(N, C, 8, 8) Latents → per-label (N,) predictions: `lateral_m`, `rel_heading` (rad), `branch`
-        (0 outer, 1 inner, −1 shared), `curvature_ahead`, `x`, `y`, `theta` from the MLPs, and the same
-        keys prefixed `ridge_` from the ridge."""
-        xs = self._standardise(latents)
+        """(N, C, 8, 8) Latents → per-label (N,) predictions: `lateral_m`, `rel_heading` (rad) derived from
+        the gate head, with its parts `car_axis`, `road_axis`, `nose_theta`, `offset_x`, `offset_y`;
+        `branch` (0 outer, 1 inner, −1 shared), `curvature_ahead`, `x`, `y`, `theta` from the flat MLPs, and
+        their lateral and relative heading as `flat_lateral_m`, `flat_rel_heading`; the ridge's as
+        `ridge_…`."""
+        z = self._grid(latents)
+        xs = (z.reshape(len(z), -1) - self.x_mu) / self.x_sd
         xt = torch.from_numpy(xs)
         cols = {}
         with torch.no_grad():
             for g, (net, mu, sd) in self.heads.items():
                 cols[g] = net(xt).numpy().astype(np.float64) * sd + mu
-        return {**_decode(cols), **_decode(_split_cols(_ridge_apply(xs, self.ridge_w)), "ridge_")}
+        flat = _decode(cols)
+        flat["flat_lateral_m"], flat["flat_rel_heading"] = flat.pop("lateral_m"), flat.pop("rel_heading")
+        return {**derive(self.predict_gate(z)), **flat, **_decode(_split_cols(_ridge_apply(xs, self.ridge_w)), "ridge_")}
 
     def check_encoder(self, encoder: E.Encoder) -> None:
         have = E.card_sha256(encoder.card)
@@ -248,22 +373,31 @@ class Readout:
             raise ValueError(f"Encoder grid {tuple(encoder.grid)} != the Readout's {self.grid}")
 
     def save(self, path: str | Path) -> None:
+        net, mu, sd = self.gate
         torch.save({
-            "format": 1, "encoder_card_sha256": self.encoder_card_sha256, "encoder_name": self.encoder_name,
+            "format": HEADS_FORMAT, "recipe": json.dumps(self.meta.get("recipe", RECIPE)),
+            "encoder_card_sha256": self.encoder_card_sha256, "encoder_name": self.encoder_name,
             "grid": list(self.grid), "x_mu": torch.from_numpy(self.x_mu), "x_sd": torch.from_numpy(self.x_sd),
-            "heads": {g: {"state_dict": net.state_dict(), "mu": torch.from_numpy(mu), "sd": torch.from_numpy(sd)}
-                      for g, (net, mu, sd) in self.heads.items()},
+            "heads": {g: {"state_dict": net_.state_dict(), "mu": torch.from_numpy(mu_), "sd": torch.from_numpy(sd_)}
+                      for g, (net_, mu_, sd_) in self.heads.items()},
+            "gate": {"state_dict": {k: v.cpu() for k, v in net.state_dict().items()}, "mu": torch.from_numpy(mu),
+                     "sd": torch.from_numpy(sd), "ch_mu": torch.from_numpy(self.ch_mu),
+                     "ch_sd": torch.from_numpy(self.ch_sd)},
             "ridge_w": torch.from_numpy(self.ridge_w), "ridge_lambda": self.ridge_lambda,
             "majority_branch": self.majority_branch, "meta": json.dumps(self.meta),
         }, Path(path))
 
     @classmethod
-    def load(cls, path: str | Path, encoder: E.Encoder) -> Readout:
-        """A saved Readout (a heads.pt file or the run directory holding one); refuses another Encoder."""
+    def load(cls, path: str | Path, encoder: E.Encoder, device: str | torch.device | None = None) -> Readout:
+        """A saved Readout (a heads.pt file or the run directory holding one); refuses another Encoder and
+        any heads.pt format but 2. The gate head runs on `device` (default CPU)."""
         p = Path(path)
         if p.is_dir():
             p = p / "heads.pt"
         d = torch.load(p, map_location="cpu", weights_only=True)
+        if d.get("format") != HEADS_FORMAT:
+            raise ValueError(f"{p}: heads.pt format {d.get('format')!r}, this harness reads format {HEADS_FORMAT} "
+                             f"(readout version {RECIPE['version']}); refit with `python -m wam.readout eval`")
         D = int(np.prod(d["grid"]))
         heads = {}
         for g, h in d["heads"].items():
@@ -273,47 +407,61 @@ class Readout:
             for q in net.parameters():
                 q.requires_grad_(False)
             heads[g] = (net, h["mu"].numpy(), h["sd"].numpy())
+        gh = d["gate"]
+        gate = GateHead(int(d["grid"][0]), len(gh["mu"]))
+        gate.load_state_dict(gh["state_dict"])
+        gate.eval().to(device or "cpu")
+        for q in gate.parameters():
+            q.requires_grad_(False)
         ro = cls(encoder_card_sha256=d["encoder_card_sha256"], encoder_name=d["encoder_name"], grid=d["grid"],
                  x_mu=d["x_mu"].numpy(), x_sd=d["x_sd"].numpy(), heads=heads, ridge_w=d["ridge_w"].numpy(),
-                 ridge_lambda=d["ridge_lambda"], majority_branch=d["majority_branch"], meta=json.loads(d["meta"]))
+                 ridge_lambda=d["ridge_lambda"], majority_branch=d["majority_branch"],
+                 gate=(gate, gh["mu"].numpy(), gh["sd"].numpy()), ch_mu=gh["ch_mu"].numpy(),
+                 ch_sd=gh["ch_sd"].numpy(), meta=json.loads(d["meta"]))
         ro.check_encoder(encoder)
         return ro
 
 
-def _encode_flat(encoder: E.Encoder, frames: np.ndarray) -> np.ndarray:
+def _encode(encoder: E.Encoder, frames: np.ndarray) -> np.ndarray:
     out = [encoder.encode(frames[i : i + ENCODE_CHUNK]).detach().cpu().numpy().astype(np.float32)
            for i in range(0, len(frames), ENCODE_CHUNK)]
     z = np.concatenate(out) if out else np.empty((0, *encoder.grid), np.float32)
     if tuple(z.shape[1:]) != tuple(encoder.grid):
         raise ValueError(f"Encoder {encoder.name!r} gave {tuple(z.shape[1:])}, its grid is {tuple(encoder.grid)}")
-    return z.reshape(len(z), -1)
+    return z
 
 
 def fit(encoder: E.Encoder, ds: Dataset, *, n_train: int = N_TRAIN, seed: int = 0, steps: int = MLP_STEPS,
-        progress: bool = True) -> Readout:
-    """Fit the readout heads on `n_train` Displaced Frames from `FrameSampler(train, seed, stream 13,
-    displace=True)` (train Tracks × the train Look) through the frozen Encoder (SPEC §11.2)."""
+        head_steps: int = HEAD_STEPS, device: str | torch.device | None = None, progress: bool = True) -> Readout:
+    """Fit readout version 2 on `n_train` Displaced Frames from `FrameSampler(train, seed, stream 13,
+    displace=True)` (train Tracks × the train Look) through the frozen Encoder (SPEC §11.2): the gate head
+    on all of them (on `device`, default the Encoder's), the version 1 flat MLPs and ridge on the first
+    min(n_train, 65,536)."""
     card_sha = E.card_sha256(encoder.card)
     if n_train < 2:
         raise ValueError(f"n_train must be ≥ 2, got {n_train}")
     t0 = time.time()
     es = ds.split("train")
     sampler = FrameSampler(es, seed=seed, stream=TRAIN_STREAM, displace=True)
-    D = int(np.prod(encoder.grid))
-    X = np.empty((n_train, D), np.float32)
+    Z = np.empty((n_train, *encoder.grid), np.float32)
     episode = np.empty(n_train, np.int64)
     labels: list[dict] = []
     prog = _Progress("readout train Frames", n_train, progress)
     for i in range(0, n_train, ENCODE_CHUNK):
         s = sampler.sample(min(ENCODE_CHUNK, n_train - i))
-        X[i : i + len(s["tick"])] = _encode_flat(encoder, s["frames"])
+        Z[i : i + len(s["tick"])] = _encode(encoder, s["frames"])
         episode[i : i + len(s["tick"])] = s["episode"]
         labels.append(s["labels"])
         prog(i + len(s["tick"]))
-    lab = {k: np.concatenate([b[k] for b in labels]) for k in labels[0]}
+    lab_all = {k: np.concatenate([b[k] for b in labels]) for k in labels[0]}
+    t_enc = time.time() - t0
+
+    # version 1 (report-only): flat MLPs and ridge on the first n_flat Frames, exactly as §11.2
+    n_flat = min(n_train, FLAT_N_TRAIN)
+    lab = {k: v[:n_flat] for k, v in lab_all.items()}
     tg = targets(lab)
     Y = np.concatenate([tg[g] for g in GROUPS], 1)
-
+    X = Z[:n_flat].reshape(n_flat, -1)
     x_mu, x_sd = X.mean(0), X.std(0) + 1e-6
     Xs = (X - x_mu) / x_sd
     del X
@@ -322,7 +470,7 @@ def fit(encoder: E.Encoder, ds: Dataset, *, n_train: int = N_TRAIN, seed: int = 
     E_n = len(es)
     hold_eps = np.random.default_rng(seed).choice(E_n, max(1, round(E_n * HOLDOUT_FRAC)), replace=False) \
         if E_n >= 2 else np.empty(0, np.int64)
-    hold = np.isin(episode, hold_eps)
+    hold = np.isin(episode[:n_flat], hold_eps)
     A_tr, B_tr = _gram(Xs[~hold], Y[~hold])
     sweep = {}
     if hold.any() and (~hold).any():
@@ -345,15 +493,33 @@ def fit(encoder: E.Encoder, ds: Dataset, *, n_train: int = N_TRAIN, seed: int = 
         heads[g] = _train_mlp(xt, tg[g], seed, steps)
         if progress:
             el = time.time() - t0
-            print(f"  readout MLPs: {k + 1}/{len(GROUPS)} ({g})  {el:.0f} s", flush=True)
+            print(f"  readout flat MLPs: {k + 1}/{len(GROUPS)} ({g})  {el:.0f} s", flush=True)
+    del xt, Xs
+    t_flat = time.time() - t0 - t_enc
+
+    # version 2 (the gate): the joint conv head on all n_train Frames, per-channel standardised
+    t1 = time.time()
+    ch_mu = Z.mean((0, 2, 3), dtype=np.float64).astype(np.float32)
+    ch_sd = (Z.std((0, 2, 3), dtype=np.float64) + 1e-6).astype(np.float32)
+    dev = torch.device(device) if device is not None else torch.device(getattr(encoder, "device", "cpu"))
+    Zs = torch.from_numpy((Z - ch_mu[:, None, None]) / ch_sd[:, None, None]).to(dev)
+    del Z
+    gate = _train_gate_head(Zs, gate_targets(lab_all), seed, head_steps)
+    del Zs
+    t_head = time.time() - t1
+    if progress:
+        print(f"  readout gate head: {head_steps} steps on {dev}  {t_head:.0f} s", flush=True)
 
     vals, counts = np.unique(lab["branch"], return_counts=True)
-    meta = {"n_train": n_train, "seed": seed, "steps": steps, "stream": TRAIN_STREAM, "look": "train",
-            "split": "train", "lambda": lam, "lambda_sweep": {f"{k:g}": v for k, v in sweep.items()},
-            "holdout_episodes": int(len(hold_eps)), "fit_s": round(time.time() - t0, 1)}
+    recipe = {**RECIPE, "n_train": n_train, "head_steps": head_steps, "flat_n_train": n_flat, "flat_steps": steps}
+    meta = {"recipe": recipe, "n_train": n_train, "flat_n_train": n_flat, "seed": seed, "steps": steps,
+            "head_steps": head_steps, "stream": TRAIN_STREAM, "look": "train", "split": "train", "lambda": lam,
+            "lambda_sweep": {f"{k:g}": v for k, v in sweep.items()}, "holdout_episodes": int(len(hold_eps)),
+            "device": str(dev), "encode_s": round(t_enc, 1), "flat_s": round(t_flat, 1), "head_s": round(t_head, 1),
+            "fit_s": round(time.time() - t0, 1)}
     return Readout(encoder_card_sha256=card_sha, encoder_name=encoder.name, grid=encoder.grid, x_mu=x_mu, x_sd=x_sd,
                    heads=heads, ridge_w=ridge_w, ridge_lambda=lam, majority_branch=int(vals[counts.argmax()]),
-                   meta=meta)
+                   gate=gate, ch_mu=ch_mu, ch_sd=ch_sd, meta=meta)
 
 
 # -- evaluation (SPEC §7.4, §11.3) -----------------------------------------------------------
@@ -361,10 +527,31 @@ def _pct(a: np.ndarray, qs: Sequence[int]) -> dict[str, float | None]:
     return {f"p{q}": (float(np.percentile(a, q)) if len(a) else None) for q in qs}
 
 
+def _axis_deg(e: np.ndarray) -> np.ndarray:
+    """|angle error| mod 180°, in degrees."""
+    return np.degrees(np.abs(_wrap_half(e)))
+
+
+def parts(pred: dict[str, np.ndarray], lab: dict[str, np.ndarray]) -> dict:
+    """Readout version 2's parts against the labels (reported): nose accuracy (cos(θ̂ − θ) > 0), car-axis and
+    road-axis errors mod 180°, the |offset| error against |lateral|, and lateral with the true travel direction
+    in place of the nose-picked τ̂ (what the Encoder reads without its nose)."""
+    th = np.asarray(lab["theta"], np.float64)
+    tau = th - np.asarray(lab["rel_heading"], np.float64)
+    lat = np.asarray(lab["lateral_m"], np.float64)
+    ox, oy = pred["offset_x"], pred["offset_y"]
+    return {"nose_acc": float(np.mean(np.cos(pred["nose_theta"] - th) > 0)) if len(th) else None,
+            "car_axis_deg": _pct(_axis_deg(pred["car_axis"] - th), (50, 95)),
+            "road_axis_deg": _pct(_axis_deg(pred["road_axis"] - tau), (50, 95)),
+            "offset_norm_m": _pct(np.abs(np.hypot(ox, oy) - np.abs(lat)), (50, 95)),
+            "lateral_true_dir_m": _pct(np.abs(-ox * np.sin(tau) + oy * np.cos(tau) - lat), (50, 95))}
+
+
 def score(pred: dict[str, np.ndarray], lab: dict[str, np.ndarray], curv_scored: np.ndarray,
           prefix: str = "") -> dict:
     """One §11.3 row: errors |prediction − label| (headings wrapped, in degrees), branch accuracy by argmax,
-    curvature ahead only where `curv_scored`, absolute position as Euclidean distance in metres."""
+    curvature ahead only where `curv_scored`, absolute position as Euclidean distance in metres; and, for
+    the gate head's predictions, its `parts` (else None)."""
     g = lambda k: pred[prefix + k]  # noqa: E731
     lat = np.abs(g("lateral_m") - lab["lateral_m"])
     head = np.degrees(np.abs(_wrap(g("rel_heading") - lab["rel_heading"])))
@@ -380,6 +567,7 @@ def score(pred: dict[str, np.ndarray], lab: dict[str, np.ndarray], curv_scored: 
         out["abs_heading_p95_deg"] = _pct(ah, (95,))["p95"]
     else:
         out["abs_pos_p95_m"] = out["abs_heading_p95_deg"] = None
+    out["parts"] = parts(pred, lab) if not prefix and "nose_theta" in pred else None
     return out
 
 
@@ -391,7 +579,7 @@ def verdict(gate: dict, split: str) -> dict:
         checks[key] = {"value": v, "bar": THRESHOLDS[key], "pass": v is not None and v <= THRESHOLDS[key]}
     ok = all(c["pass"] for c in checks.values())
     return {"split": split, "pass": ok, "verdict": ("PASS" if ok else "FAIL") if split == "test" else None,
-            "checks": checks, "thresholds_version": THRESHOLDS["version"],
+            "checks": checks, "recipe_version": RECIPE["version"], "thresholds_version": THRESHOLDS["version"],
             **({"note": "development split, no verdict"} if split != "test" else {})}
 
 
@@ -436,7 +624,7 @@ def _predict_group(encoder: E.Encoder, readout: Readout, ds: Dataset, split: str
             return
         fr = np.concatenate(buf, 1)  # (L, n, 64, 64, 3)
         for j, lk in enumerate(looks):
-            z = _encode_flat(encoder, fr[j]).reshape(-1, *encoder.grid)
+            z = _encode(encoder, fr[j])
             preds[lk].append(readout.predict(z))
         buf.clear()
 
@@ -466,7 +654,8 @@ def _predict_group(encoder: E.Encoder, readout: Readout, ds: Dataset, split: str
 def evaluate(encoder: E.Encoder, readout: Readout, ds: Dataset, split: str = "test", *, n: int = EVAL_PICKS,
              workers: int | None = None, progress: bool = True) -> dict:
     """The §11.3 table on `split`: the §7.4 picks rendered as Displaced Frames under every cell's Look,
-    plus the ridge row and the predict-0 / majority baseline on the gate cell, and the verdict."""
+    plus, on the gate cell, the readout version 1 (flat MLP) row, the ridge row and the predict-0 / majority
+    baseline, and the verdict."""
     if split not in ("val", "test"):
         raise ValueError(f"evaluate scores held-out Tracks: split must be 'val' or 'test', got {split!r}")
     if ds.version < 2:
@@ -487,6 +676,11 @@ def evaluate(encoder: E.Encoder, readout: Readout, ds: Dataset, split: str = "te
                       **score(preds[look], lab, lab["curv_scored"])}
     preds, lab = results["heldout"]
     gp = preds["train"]
+    fp = {k: v for k, v in gp.items() if not k.startswith(("flat_", "ridge_"))}
+    fp.update(lateral_m=gp["flat_lateral_m"], rel_heading=gp["flat_rel_heading"])
+    del fp["nose_theta"]
+    flat = {"title": "readout version 1 (flat MLP, gate cell, reported only)", "split": split, "look": "train",
+            **score(fp, lab, lab["curv_scored"])}
     ridge = {"title": "ridge (gate cell, reported only)", "split": split, "look": "train",
              **score(gp, lab, lab["curv_scored"], prefix="ridge_")}
     zero = {"lateral_m": np.zeros(len(lab["lateral_m"])), "rel_heading": np.zeros(len(lab["lateral_m"])),
@@ -495,7 +689,8 @@ def evaluate(encoder: E.Encoder, readout: Readout, ds: Dataset, split: str = "te
     baseline = {"title": "predict-0 / majority class (gate cell)", "split": split, "look": "train",
                 **score(zero, lab, lab["curv_scored"])}
     return {"split": split, "n_picks": n, "encoder": encoder.name, "encoder_card_sha256": readout.encoder_card_sha256,
-            "thresholds": THRESHOLDS, "cells": cells, "ridge": ridge, "baseline": baseline,
+            "recipe": readout.meta.get("recipe", RECIPE), "thresholds": THRESHOLDS, "cells": cells, "flat": flat,
+            "ridge": ridge, "baseline": baseline,
             "verdict": verdict(cells["gate"], split), "eval_s": round(time.time() - t0, 1)}
 
 
@@ -520,7 +715,7 @@ def verdict_line(v: dict) -> str:
             f"p99 {_f(c['lateral_p99_m']['value'], '.3f')} (≤ {c['lateral_p99_m']['bar']}) m, "
             f"rel. heading p95 {_f(c['rel_heading_p95_deg']['value'], '.1f')} (≤ {c['rel_heading_p95_deg']['bar']})°, "
             f"p99 {_f(c['rel_heading_p99_deg']['value'], '.1f')} (≤ {c['rel_heading_p99_deg']['bar']})°; "
-            f"thresholds version {v['thresholds_version']}")
+            f"readout version {v['recipe_version']}, thresholds version {v['thresholds_version']}")
     if v["verdict"] is None:
         return f"{v['split']}: development split, no verdict ({nums})"
     return f"verdict: {v['verdict']} ({nums})"
@@ -530,10 +725,25 @@ def report(res: dict, title: str) -> str:
     head = ("| cell | Frames | lateral p50 / p95 / p99 (m) | rel. heading p50 / p95 / p99 (°) | branch acc. "
             "| curv. ahead p50 / p95 (1/m) | abs. pos p95 (m) | abs. heading p95 (°) |\n"
             "|---|---|---|---|---|---|---|---|")
-    rows = [_row(r) for r in res["cells"].values()] + [_row(res["ridge"]), _row(res["baseline"])]
-    return (f"# Readout: {title}\n\nSplit `{res['split']}`, {res['n_picks']} picks per cell, Displaced Frames; "
-            f"MLP rows unless marked. Encoder card sha256 `{res['encoder_card_sha256'][:16]}…`.\n\n"
-            + head + "\n" + "\n".join(rows) + f"\n\n**{verdict_line(res['verdict'])}**\n")
+    rows = [_row(r) for r in res["cells"].values()] + [_row(res[k]) for k in ("flat", "ridge", "baseline")]
+    phead = ("| cell | nose acc. | car axis p50 / p95 (°) | road axis p50 / p95 (°) | \\|offset\\| err. p50 / p95 (m) "
+             "| lateral, true direction p50 / p95 (m) |\n|---|---|---|---|---|---|")
+    prows = []
+    for r in res["cells"].values():
+        q = r["parts"]
+        prows.append(f"| {r['title']} | {_f(None if q['nose_acc'] is None else 100 * q['nose_acc'], '.1f')} % "
+                     + "".join(f"| {_f(q[k]['p50'], fmt)} / {_f(q[k]['p95'], fmt)} " for k, fmt in (
+                         ("car_axis_deg", ".1f"), ("road_axis_deg", ".1f"), ("offset_norm_m", ".3f"),
+                         ("lateral_true_dir_m", ".3f"))) + "|")
+    rc = res["recipe"]
+    return (f"# Readout: {title}\n\nSplit `{res['split']}`, {res['n_picks']} picks per cell, Displaced Frames. "
+            f"Readout version {rc['version']}: lateral and relative heading from the {rc['gate_head']} head "
+            f"({rc['n_train']} Frames, {rc['head_steps']} steps); branch, curvature and absolute pose from the "
+            f"version 1 flat MLPs ({rc['flat_n_train']} Frames). Encoder card sha256 "
+            f"`{res['encoder_card_sha256'][:16]}…`.\n\n"
+            + head + "\n" + "\n".join(rows)
+            + "\n\nGate-head parts (reported):\n\n" + phead + "\n" + "\n".join(prows)
+            + f"\n\n**{verdict_line(res['verdict'])}**\n")
 
 
 # -- CLI (SPEC §11.3) ------------------------------------------------------------------------
@@ -552,12 +762,14 @@ def cmd_eval(a) -> int:
     commit, dirty = _git_info()
     cfg = {"encoder": name, "encoder_kind": enc.kind, "encoder_grid": list(enc.grid), "encoder_card_sha256": card_sha,
            "dataset": _rel(ds.path), "manifest_sha256": _sha256(ds.path / "manifest.json"), "split": a.split,
-           "n_train": a.n_train, "n_eval": a.n_eval, "seed": a.seed, "steps": a.steps, "thresholds": THRESHOLDS,
+           "n_train": a.n_train, "n_eval": a.n_eval, "seed": a.seed, "steps": a.steps, "head_steps": a.head_steps,
+           "recipe": {**RECIPE, "n_train": a.n_train, "head_steps": a.head_steps,
+                      "flat_n_train": min(a.n_train, FLAT_N_TRAIN), "flat_steps": a.steps}, "thresholds": THRESHOLDS,
            "created": _now(), "git_commit": commit, "git_dirty": dirty, "torch_version": torch.__version__,
            "device": str(enc.device), "code_sha256": _sha256(Path(__file__))}
     (run / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
     print(f"readout {name} on {_rel(ds.path)} → {run}", flush=True)
-    ro = fit(enc, ds, n_train=a.n_train, seed=a.seed, steps=a.steps)
+    ro = fit(enc, ds, n_train=a.n_train, seed=a.seed, steps=a.steps, head_steps=a.head_steps)
     ro.save(run / "heads.pt")
     res = evaluate(enc, ro, ds, a.split, n=a.n_eval, workers=a.workers)
     res["fit"] = ro.meta
@@ -581,7 +793,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--workers", type=int, default=None, help="render processes (default: all CPUs)")
     p.add_argument("--n-eval", type=int, default=EVAL_PICKS, help=hide)
     p.add_argument("--seed", type=int, default=0, help=hide)
-    p.add_argument("--steps", type=int, default=MLP_STEPS, help=hide)
+    p.add_argument("--steps", type=int, default=MLP_STEPS, help=hide)  # version 1 flat MLPs
+    p.add_argument("--head-steps", type=int, default=HEAD_STEPS, help=hide)  # version 2 gate head
     p.add_argument("--root", type=Path, default=CHECKPOINTS, help=hide)
     p.add_argument("--runs", type=Path, default=RUNS_DIR, help=hide)
     a = ap.parse_args(argv)

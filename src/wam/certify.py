@@ -357,7 +357,7 @@ def check_readout(ctx: Ctx) -> Result:
     return Result("readout", "6. Readout smoke run: `wam.readout eval vae-v1 --split val` fills every cell", ok,
                   f"{len(R.CELLS) - len(empty)} / {len(R.CELLS)} cells × {res['n_picks']} Frames; gate cell lateral "
                   f"p95 {gate['lateral_m']['p95']:.3f} m, rel. heading p95 {gate['rel_heading_deg']['p95']:.1f}° "
-                  f"(vae-v1 is a v1 Encoder: reported, not gated)", {"empty": empty, "result": res,
+                  f"(readout version {R.RECIPE['version']}; vae-v1 is a v1 Encoder: reported, not gated)", {"empty": empty, "result": res,
                                                                        "report": R.report(res, "vae-v1")})
 
 

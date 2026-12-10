@@ -1,0 +1,86 @@
+{
+  "fit": {
+    "recipe": {
+      "version": 2,
+      "gate_head": "decomposed joint conv",
+      "n_train": 65536,
+      "head_steps": 8000,
+      "targets": [
+        "car_axis",
+        "road_axis",
+        "offset",
+        "nose"
+      ],
+      "flat_n_train": 65536,
+      "flat_steps": 4000
+    },
+    "n_train": 65536,
+    "flat_n_train": 65536,
+    "seed": 0,
+    "steps": 4000,
+    "head_steps": 8000,
+    "stream": 13,
+    "look": "train",
+    "split": "train",
+    "lambda": 1.0,
+    "lambda_sweep": {
+      "0.01": 9.614911911883555,
+      "0.1": 9.621266300308061,
+      "1": 9.590609323208728,
+      "10": 9.618004025411368,
+      "100": 9.803792254715262,
+      "1000": 10.50382315912794,
+      "10000": 11.103211317968025
+    },
+    "holdout_episodes": 960,
+    "device": "mps",
+    "encode_s": 54.4,
+    "flat_s": 68.3,
+    "head_s": 148.8,
+    "fit_s": 271.5
+  },
+  "frames": 4096,
+  "v2 gate head": {
+    "lateral_m": [
+      0.02,
+      0.0674,
+      0.1151
+    ],
+    "rel_heading_deg": [
+      0.7723,
+      2.4541,
+      3.9883
+    ]
+  },
+  "v1 flat MLP": {
+    "lateral_m": [
+      0.0315,
+      0.1134,
+      0.2756
+    ],
+    "rel_heading_deg": [
+      1.1626,
+      3.9998,
+      7.7619
+    ]
+  },
+  "parts": {
+    "nose_acc": 1.0,
+    "car_axis_deg": {
+      "p50": 0.6491456941871153,
+      "p95": 2.075340489244982
+    },
+    "road_axis_deg": {
+      "p50": 0.37300982687914774,
+      "p95": 1.3504089775759671
+    },
+    "offset_norm_m": {
+      "p50": 0.01982459210638901,
+      "p95": 0.06513092399419862
+    },
+    "lateral_true_dir_m": {
+      "p50": 0.020020997387006995,
+      "p95": 0.06635794994717475
+    }
+  }
+}
