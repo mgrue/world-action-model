@@ -188,6 +188,32 @@ encoder cost it little. World v2 changes the world, not the model. The buildable
   | 10 | Closed loop v2 (`drive`, `closedloop`, `evaluate`, `fork_reference`) | §12, §13 | `test_wam_drive`, `test_wam_closedloop`; `closedloop eval wam-v1 --sets v1` reproduces Step 9 within tolerance | 4, 5, 9 |
   | 11 | Record and certify | §7.6, §16 | full Dataset v2 with 0 Expert crashes, `verify` passes, certificate checks 1–7 pass; results here | all |
 
+- **Results (slice 11).** World v2 is implemented and certified. `python -m wam.certify` runs the §16
+  certificate and writes `runs/certify/<date-time>-certificate/report.md`.
+  - **Dataset v2** (`data/step3-v2`): 6,000 episodes × 300 Ticks, 150.5 MB, recorded in 223 s on 8 workers.
+    It has 0 Expert crashes, 0 start redraws, and ≈ 590 Track attempts per accepted Track. 23.9 % of Tracks
+    are concave, with K = 4–8 corners and Routes 80–120 m long. The eight held-out Probes are drawn
+    713–797 times each, and 49.2 % of `any` Passages take the outer Branch. `verify` passes in 312 s.
+  - **Certificate: PASS.**
+
+    | Check | Result |
+    |---|---|
+    | 1 Clean Expert, v2 gate set | 0 / 120 crashes, Pace 1.000, followed 100 %, `any` outer 0.463 |
+    | 2 Saboteurs | each fails exactly its gate set; `zero-steer` crashes 100 % (Pace 0.014), `slow` Pace 0.767, `wrong-branch` followed 33 %, `always-outer` outer 1.00, `averaged-fork` crashes 33 % (Pace 0.706) |
+    | 3 Observer parity | 600 val episodes, 180,000 Observations identical to `windows()` |
+    | 4 Fork references | clean labels: commit 1.000, follow 1.000 on 4,671 val Fork Windows |
+    | 5 v1 reproduction | `vae-v1` carcheck (117 numbers) and `wam-v1` offline metrics (194 numbers) exact; `--sets v1` closed loop matches Step 9 exactly (37 crashes, 119 / 120 followed, 65 / 130 outer, 3.359 laps) |
+    | 6 Readout smoke run | all 16 cells × 4,096 Frames filled |
+    | 7 Privilege | learned Drivers get `PublicSpec`s and None in `reset` and `privileged=None` in `act`; samplers refuse every Look but `train` |
+
+  - **Open risk for the follow-up map: the readout on v2.** `vae-v1` on v2 val reads no better than
+    predicting zero. Lateral p95 is 2.20 m against 1.91 m, and relative heading p95 is 33.6° against 29.6°.
+    `vae-v1` reconstructs v2 Frames at ≈ 16 dB PSNR, against 50 dB on v1. A lossless pixel Encoder
+    (space-to-depth, 16 k training Frames) also stays at baseline (lateral p95 2.35 m). Frames and labels
+    are aligned: the car's pixel centroid lies 0.07 m (median) from the label pose. So the flat MLP recipe
+    finds no car against random backgrounds when the features don't isolate it. Whether the recipe can
+    pass the gate at all is first shown by an Encoder trained on v2 (`vae-v2`), before the one-time
+    threshold revision.
 - **Next:** retrain encoders and WAMs on world v2 and compare them with the fixed-Track results
   (a separate map).
 

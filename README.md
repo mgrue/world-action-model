@@ -22,6 +22,7 @@ The full plan is in [`PLAN.md`](PLAN.md); the vocabulary (Frame, State, Window, 
 | 5–8 | World action model: Instruction encoding, transformer, flow-matching training, sampler | done, Checkpoint `wam-v1` committed |
 | 9 | Closed-loop driving in the simulator | implemented; `wam-v1` gate run: FAIL (30.8 % crashes, 3.36 laps; Fork gates pass), see [`docs/step9-closed-loop.md`](docs/step9-closed-loop.md) |
 | 10–11 | Experiments, comparison with the expert | not started |
+| 12 | World v2: random Tracks, Looks, the Observation instead of State | implemented; Dataset v2 recorded, hand-off certificate PASS (`python -m wam.certify`) |
 
 ## Documentation
 
@@ -200,6 +201,17 @@ World v2 (the default `--sets v2`, `.scratch/world-v2/SPEC.md` §12): every epis
 
 `--sets v1` keeps Step 9 verbatim: the v1 Track with v1 colour jitter, Fractional laps ≥ 3.5 in place of Pace (printed alongside), `slow` at v_cap 5, pooled Fork references, and a verdict only for `wam-v1`. Every other run prints the table with a reason instead. Scheme overrides: `--execute-k --n-samples --n-steps --cfg-action --cfg-video --select first|coherence --rho --seed-mode per_replan|per_episode`.
 
+### World v2: the hand-off certificate
+
+`wam.certify` runs the acceptance checks of `.scratch/world-v2/SPEC.md` §16 before any model is trained on world v2: the recording facts (`record` complete, `verify`, `data/step3-v1` opens) and checks 1–7. These are the clean Expert and the Saboteurs on the v2 gate set, Observer parity on val, Fork-reference sanity, v1 reproduction, a readout smoke run, and privilege.
+
+```sh
+caffeinate -i uv run python -m wam.certify           # all checks (≈ 45 min); exit 0 when every check passes
+uv run python -m wam.certify --only expert saboteurs parity fork_refs privilege   # the quick ones
+```
+
+The v1 closed-loop reproduction compares the newest `closedloop eval wam-v1 --sets v1` gate run with Step 9 (it runs one, ≈ 46 min, if there is none; `--v1-closedloop RUN` picks one). Results go to `runs/certify/<date-time>-certificate/` (`report.md`, `certificate.json`, `stdout.txt`).
+
 ## Repository layout
 
 ```
@@ -218,6 +230,7 @@ src/wam/             models (PyTorch)
   policy.py          Policy API (load / act / sample / promote) and the wam.policy CLI
   drive.py           Step 9 Drivers (Policy + Scheme, expert, Saboteurs), Stress conditions, the lockstep loop
   closedloop.py      Evaluation sets (v2 and Step 9's v1), metrics, gates, sweeps, robustness report and the wam.closedloop CLI
+  certify.py         world v2 hand-off certificate: the recording facts and SPEC §16 checks 1–7 in one report
 tests/               pytest suite (CPU, tiny models and a tiny recorded dataset)
 checkpoints/         promoted, frozen Checkpoints with their card.json (committed)
 docs/                plain-language explainers
