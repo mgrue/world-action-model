@@ -1,0 +1,55 @@
+# World v2 models: Encoders and WAMs on random Tracks
+
+Labels: wayfinder:map
+Status: open
+Tracker: local markdown — tickets are files in `issues/`, each with `Parent: ../MAP.md`.
+Ticket header fields: `Labels:` (wayfinder type), `Status:` (open/closed), `Assignee:` (empty = unclaimed — the claim), `Blocked by:` (ticket files; unblocked when all are closed).
+Frontier = open, unblocked, unassigned tickets in `issues/`.
+
+## Destination
+
+An answer, with numbers, to: **can a WAM trained on world v2 drive held-out random Tracks from the Observation alone?** The Observation is three Frames, the Speed reading and the Instruction, with no State.
+
+Done when these exist:
+
+- a frozen Encoder Checkpoint trained on Dataset v2, with its readout verdict on `test`;
+- a WAM Checkpoint on that Encoder (the 194-Token model of world v2 SPEC §10), with its closed-loop gate verdict on the v2 `gate` set and a robustness run;
+- a comparison with the fixed-Track results (`vae-v1`, `wam-v1`: Step 4, Step 7, Step 9), written up in `RESULTS.md` here and in PLAN.md.
+
+This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the user on 2026-12-10, with `vae-v2` as the first ticket. The destination wording is a charting assumption: revise it here if the first tickets change the question.
+
+## Notes
+
+- Domain: learning project, a toy world action model mirroring FLUX 3 Action (`PLAN.md`, `README.md`, explainers in `docs/`). Builds on world v2 (PLAN.md Part 4, [map](../world-v2/MAP.md), [SPEC](../world-v2/SPEC.md)), implemented and certified (`python -m wam.certify`: PASS, `runs/certify/20261210-0824-certificate/`).
+- **Unlike the earlier maps, this map trains models.** Tickets may run training and evaluation through the existing CLIs (`wam.compressor`, `wam.readout`, `wam.policy`, `wam.closedloop`). New code goes in `src/` with tests only when a ticket's resolution needs it; throwaway code stays in `prototypes/`.
+- **Fixed interfaces.** The certificate's interfaces are not changed here (SPEC §16): Dataset v2, the Observation, the Encoder protocol, samplers, the readout harness and the closed-loop sets. The allowed changes are the one-time readout threshold revision (thresholds version 2, after `vae-v2`) and new Encoder `kind`s.
+- Vocabulary follows repo-root `CONTEXT.md`.
+- Skills: `/grilling` + `/domain-modeling` for decision tickets, `/prototype` where a question needs measuring.
+- Git: single local repo, **no branches**. Commit to `master` with `Claim: <ticket> (world v2 models)` / `Resolve: <ticket> (world v2 models)` commits. Runs stay in gitignored `runs/`. Promoted Checkpoints are committed under `checkpoints/` and never overwritten; names are never reused.
+- Each ticket carries its own acceptance check.
+- Facts that constrain the work:
+  - **Data.** Dataset v2 (`data/step3-v2`): 4,800 / 600 / 600 episodes × 300 Ticks, one Track per episode, val and test on held-out Tracks, the Look chosen at read time. Training reads `look="train"` only. Rendering runs at ≈ 15 k Frames/s with the background disk cache (`toycar.dataset cache`, train × `train` ≈ 0.94 GB).
+  - **`vae-v1` on v2.** It reconstructs v2 val Frames at ≈ 16 dB PSNR (50 dB on v1). The carcheck finds no nose (heading p95 180°).
+  - **The readout risk.** On v2 val, the readout on `vae-v1` is at the predict-0 baseline (lateral p95 2.20 m vs 1.91 m, relative heading p95 33.6° vs 29.6°). So is a lossless space-to-depth pixel Encoder (2.35 m, 16 k training Frames). Frames and labels are aligned (car centroid 0.07 m median from the label pose). So the flat MLP readout finds no car against random backgrounds unless the features isolate it. Gate (thresholds version 1, verdict on `test`): lateral p95 ≤ 0.25 m / p99 ≤ 0.5 m, relative heading p95 ≤ 8° / p99 ≤ 16°.
+  - **Step 10a.** On one fixed Track every JEPA objective tried dropped the car (0.7 % of the image). Inverse dynamics (IDM) kept it. Random backgrounds may push a reconstruction VAE the same way. An IDM anchor is the named fallback.
+  - **Budget.** Apple M1 Pro, 16 GB, MPS. `vae-v1` trained in ≈ 84 min. The 194-Token WAM costs ≈ +40 min over `wam-v1`'s ≈ 3 h. A closed-loop gate run takes ≈ 46 min (+20 % on v2), robustness ≈ 3–3.5 h.
+
+## Decisions so far
+
+<!-- one line per closed ticket -->
+
+## Not yet specified
+
+Future tickets, to be filed as the frontier reaches them:
+
+- **Readout threshold revision**: the one-time revision (thresholds version 2) after `vae-v2`; it depends on ticket 01's outcome.
+- **`wam-v2`**: the 194-Token WAM on the chosen Encoder; training budget and recipe changes, if any.
+- **Closed loop on world v2**: the `gate` verdict and the robustness conditions for `wam-v2`, next to the clean Expert and `wam-v1` as a privileged legacy Driver.
+- **A second Encoder**: IDM-anchored or an action-conditioned temporal JEPA, if `vae-v2` drops the car or misses the readout gate.
+- **Comparison with the fixed-Track results**: what changed, and why.
+- Optional: the Track-count knee recording (30 / 300 / 4,800 Tracks), the split `future_target` Encoder, and the last-Action Observation ablation (SPEC §17).
+
+## Out of scope
+
+- Changing world v2 (simulator, Tracks, Looks, Expert, Dataset v2, Observation, gates), except the readout threshold revision.
+- An on-board camera, a real R/C car, more than one car.
