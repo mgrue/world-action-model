@@ -22,7 +22,7 @@ This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the 
 
 - Domain: learning project, a toy world action model mirroring FLUX 3 Action (`PLAN.md`, `README.md`, explainers in `docs/`). Builds on world v2 (PLAN.md Part 4, [map](../world-v2/MAP.md), [SPEC](../world-v2/SPEC.md)), implemented and certified (`python -m wam.certify`: PASS, `runs/certify/20261210-0824-certificate/`).
 - **Unlike the earlier maps, this map trains models.** Tickets may run training and evaluation through the existing CLIs (`wam.compressor`, `wam.readout`, `wam.policy`, `wam.closedloop`). New code goes in `src/` with tests only when a ticket's resolution needs it; throwaway code stays in `prototypes/`.
-- **Fixed interfaces.** The certificate's interfaces are not changed here (SPEC §16): Dataset v2, the Observation, the Encoder protocol, samplers, the readout harness and the closed-loop sets. The allowed changes are the one-time readout threshold revision (thresholds version 2, after `vae-v2`) and new Encoder `kind`s.
+- **Fixed interfaces.** The certificate's interfaces are not changed here (SPEC §16): Dataset v2, the Observation, the Encoder protocol, samplers, the readout harness and the closed-loop sets. The allowed changes are readout version 2 (recipe and thresholds, revised once together; decided in [Readout recipe on random Tracks](issues/02-readout-recipe-on-random-tracks.md)) and new Encoder `kind`s.
 - Vocabulary follows repo-root `CONTEXT.md`.
 - Skills: `/grilling` + `/domain-modeling` for decision tickets, `/prototype` where a question needs measuring.
 - Git: single local repo, **no branches**. Commit to `master` with `Claim: <ticket> (world v2 models)` / `Resolve: <ticket> (world v2 models)` commits. Runs stay in gitignored `runs/`. Promoted Checkpoints are committed under `checkpoints/` and never overwritten; names are never reused.
@@ -38,13 +38,12 @@ This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the 
 
 <!-- one line per closed ticket -->
 - [vae-v2: the Step 4 VAE recipe on Dataset v2](issues/01-vae-v2.md) — the unchanged recipe (155 min on v2) keeps the car (decoder 0.52 m p95, 38 dB) but loses the nose (carcheck heading p95 40°, FAIL). The flat MLP readout stays at or below predict-0 (lateral p95 2.57 m vs 1.91 m), as on `vae-v1` and lossless pixels, so the readout recipe is the bottleneck. Outcome (c): not promoted, readout recipe ticket next; [results](prototypes/01-vae-v2/RESULTS.md)
+- [Readout recipe on random Tracks](issues/02-readout-recipe-on-random-tracks.md) — direct lateral / relative-heading targets make every head memorise. **Decomposed targets read**: car axis, road axis, offset and nose, one joint conv head over the grid, with lateral and relative heading derived. On `vae-v2` val: lateral p50 0.23 m, rel. heading p50 6.6° (predict-0: 0.98 m / 15°). The pixel positive control reads 0.34 m / 12° p95, and v1 is kept (0.068 m / 2.5°). With the user: **readout version 2**, frozen once with thresholds v2; lateral gated with the predicted nose; [results](prototypes/02-readout-recipe/RESULTS.md)
 
 ## Not yet specified
 
 Future tickets, to be filed as the frontier reaches them:
 
-- **Readout threshold revision**: the one-time revision (thresholds version 2). Now waits on [Readout recipe on random Tracks](issues/02-readout-recipe-on-random-tracks.md): bars can't be set until some recipe reads the pose.
-- **The Encoder to build on**: `vae-v2` keeps the car but loses the nose (heading p95 40°). A fix to the VAE recipe (nose weighting, longer training: loss still falling at 12k), an IDM-anchored Encoder or an action-conditioned temporal JEPA. Choose once a working readout can judge them.
 - **`wam-v2`**: the 194-Token WAM on the chosen Encoder; training budget and recipe changes, if any.
 - **Closed loop on world v2**: the `gate` verdict and the robustness conditions for `wam-v2`, next to the clean Expert and `wam-v1` as a privileged legacy Driver.
 - **Comparison with the fixed-Track results**: what changed, and why.
@@ -52,5 +51,5 @@ Future tickets, to be filed as the frontier reaches them:
 
 ## Out of scope
 
-- Changing world v2 (simulator, Tracks, Looks, Expert, Dataset v2, Observation, gates), except the readout threshold revision.
+- Changing world v2 (simulator, Tracks, Looks, Expert, Dataset v2, Observation, gates), except readout version 2 (recipe + thresholds, once).
 - An on-board camera, a real R/C car, more than one car.

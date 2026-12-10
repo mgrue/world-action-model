@@ -153,7 +153,7 @@ A promoted, frozen set of trained weights with its provenance card, stored under
 _Avoid_: model file, weights (when meaning the named, frozen artefact)
 
 **Pose readout**:
-A small model fitted on top of a frozen frame encoder's feature grid (all 8×8 cells, not pooled) to read the car's x, y and heading, scored against the true State; it measures what the encoder keeps, not what it draws. The **MLP readout** gates an encoder; the **linear readout** (ridge regression) is reported only.
+A small model fitted on top of a frozen frame encoder's feature grid (all 8×8 cells, not pooled) to read the car's x, y and heading, scored against the true State; it measures what the encoder keeps, not what it draws. The **MLP readout** gates an encoder; the **linear readout** (ridge regression) is reported only. On world v2 the gate is **readout version 2**: one conv head predicts car axis, road axis, centreline→car offset and nose, and derives lateral offset and relative heading from them; the flat MLP stays a reported row.
 _Avoid_: probe, linear probe (a Probe is a world change)
 
 **Run**:
