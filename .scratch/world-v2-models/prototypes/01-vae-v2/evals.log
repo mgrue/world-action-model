@@ -1,0 +1,194 @@
+=== readout vae-v2 val
+readout 20261210-1018-vae-v2 on data/step3-v2 → runs/readout/20261210-1307-20261210-1018-vae-v2
+  readout train Frames: 9216/65536  33 s  ETA 200 s
+  readout train Frames: 18432/65536  63 s  ETA 162 s
+  readout train Frames: 28672/65536  95 s  ETA 122 s
+  readout train Frames: 38912/65536  126 s  ETA 86 s
+  readout train Frames: 49152/65536  157 s  ETA 52 s
+  readout train Frames: 59392/65536  189 s  ETA 20 s
+  readout train Frames: 65536/65536  208 s  ETA 0 s
+  ridge λ = 10000 (210 s)
+  readout MLPs: 1/5 (lateral)  224 s
+  readout MLPs: 2/5 (rel_heading)  238 s
+  readout MLPs: 3/5 (branch)  251 s
+  readout MLPs: 4/5 (curvature)  265 s
+  readout MLPs: 5/5 (absolute)  279 s
+  val picks × 14 Looks: 4096/4096  30 s  ETA 0 s
+  train picks × 2 Looks: 3745/4096  30 s  ETA 3 s
+  train picks × 2 Looks: 4096/4096  32 s  ETA 0 s
+# Readout: 20261210-1018-vae-v2
+
+Split `val`, 4096 picks per cell, Displaced Frames; MLP rows unless marked. Encoder card sha256 `9c4b034c0ae493ee…`.
+
+| cell | Frames | lateral p50 / p95 / p99 (m) | rel. heading p50 / p95 / p99 (°) | branch acc. | curv. ahead p50 / p95 (1/m) | abs. pos p95 (m) | abs. heading p95 (°) |
+|---|---|---|---|---|---|---|---|
+| held-out Tracks × training Looks (GATE) | 4096 | 1.033 / 2.569 / 3.167 | 15.3 / 37.6 / 56.6 | 92.4 % | 0.0711 / 0.1758 | 3.66 | 175.2 |
+| train Tracks × training Looks | 4096 | 0.867 / 2.330 / 3.013 | 14.8 / 37.3 / 59.8 | 95.1 % | 0.0241 / 0.0967 | 2.51 | 61.7 |
+| train Tracks × held-out Looks | 4096 | 0.924 / 2.440 / 3.235 | 15.0 / 37.1 / 60.0 | 91.7 % | 0.0368 / 0.1402 | 6.40 | 152.4 |
+| held-out Tracks × held-out Looks | 4096 | 1.013 / 2.535 / 3.195 | 15.1 / 37.2 / 60.6 | 89.1 % | 0.0720 / 0.1852 | 7.46 | 174.4 |
+| Look Probe cyan_car (held-out Tracks) | 4096 | 1.026 / 2.570 / 3.176 | 15.2 / 36.9 / 58.5 | 92.8 % | 0.0712 / 0.1760 | 3.66 | 175.5 |
+| Look Probe magenta_grass (held-out Tracks) | 4096 | 1.008 / 2.399 / 3.021 | 15.2 / 36.2 / 58.0 | 90.7 % | 0.0723 / 0.1807 | 3.91 | 175.0 |
+| Look Probe white_road (held-out Tracks) | 4096 | 1.040 / 2.606 / 3.320 | 15.3 / 35.3 / 59.2 | 90.8 % | 0.0712 / 0.1775 | 5.79 | 175.1 |
+| Look Probe checker_grass (held-out Tracks) | 4096 | 1.030 / 2.556 / 3.166 | 15.7 / 38.9 / 62.7 | 82.8 % | 0.0782 / 0.1903 | 10.77 | 174.4 |
+| Look Probe dim (held-out Tracks) | 4096 | 1.022 / 2.500 / 3.098 | 15.4 / 38.0 / 58.2 | 91.5 % | 0.0715 / 0.1831 | 3.67 | 174.9 |
+| Look Probe bright (held-out Tracks) | 4096 | 1.008 / 2.513 / 3.061 | 15.1 / 35.5 / 56.6 | 91.2 % | 0.0734 / 0.1781 | 5.38 | 175.3 |
+| Look Probe wedge_nose (held-out Tracks) | 4096 | 1.021 / 2.546 / 3.158 | 15.4 / 37.6 / 58.5 | 91.7 % | 0.0707 / 0.1770 | 4.06 | 175.1 |
+| Look Probe decor (held-out Tracks) | 4096 | 1.053 / 2.666 / 3.450 | 15.6 / 38.9 / 58.4 | 82.3 % | 0.0744 / 0.1847 | 13.26 | 174.7 |
+| v1 colour Probe brown_grass (regression) | 4096 | 1.058 / 2.643 / 3.355 | 15.0 / 38.5 / 58.1 | 92.3 % | 0.0709 / 0.1745 | 4.29 | 174.3 |
+| v1 colour Probe light_road (regression) | 4096 | 1.026 / 2.570 / 3.258 | 15.0 / 37.1 / 55.5 | 92.7 % | 0.0707 / 0.1739 | 3.29 | 175.1 |
+| v1 colour Probe blue_car (regression) | 4096 | 1.024 / 2.559 / 3.249 | 15.2 / 36.4 / 57.1 | 92.7 % | 0.0708 / 0.1759 | 3.39 | 175.6 |
+| v1 colour Probe no_kerb (regression) | 4096 | 1.027 / 2.538 / 3.136 | 15.2 / 37.6 / 61.6 | 92.8 % | 0.0692 / 0.1758 | 3.06 | 175.4 |
+| ridge (gate cell, reported only) | 4096 | 0.977 / 1.919 / 2.104 | 15.2 / 29.9 / 58.7 | 79.9 % | 0.0829 / 0.1778 | 9.67 | 171.9 |
+| predict-0 / majority class (gate cell) | 4096 | 0.978 / 1.913 / 2.038 | 15.1 / 29.6 / 58.2 | 72.5 % | 0.0839 / 0.1755 | — | — |
+
+**val: development split, no verdict (lateral p95 2.569 (≤ 0.25) m, p99 3.167 (≤ 0.5) m, rel. heading p95 37.6 (≤ 8.0)°, p99 56.6 (≤ 16.0)°; thresholds version 1)**
+
+=== readout vae-v1 val
+/Users/grue/code/world-action-model/src/wam/encoder.py:53: UserWarning: Checkpoint 'vae-v1': src/wam/compressor.py changed since it was trained (code_sha256 differs); the weights still load
+  return C.load(name, device, root=root)
+readout vae-v1 on data/step3-v2 → runs/readout/20261210-1313-vae-v1
+  readout train Frames: 9216/65536  30 s  ETA 184 s
+  readout train Frames: 18432/65536  61 s  ETA 157 s
+  readout train Frames: 28672/65536  92 s  ETA 119 s
+  readout train Frames: 38912/65536  125 s  ETA 85 s
+  readout train Frames: 48128/65536  156 s  ETA 57 s
+  readout train Frames: 58368/65536  187 s  ETA 23 s
+  readout train Frames: 65536/65536  209 s  ETA 0 s
+  ridge λ = 10000 (210 s)
+  readout MLPs: 1/5 (lateral)  223 s
+  readout MLPs: 2/5 (rel_heading)  235 s
+  readout MLPs: 3/5 (branch)  248 s
+  readout MLPs: 4/5 (curvature)  260 s
+  readout MLPs: 5/5 (absolute)  272 s
+  val picks × 14 Looks: 4096/4096  27 s  ETA 0 s
+  train picks × 2 Looks: 4096/4096  29 s  ETA 0 s
+# Readout: vae-v1
+
+Split `val`, 4096 picks per cell, Displaced Frames; MLP rows unless marked. Encoder card sha256 `ebbc8ec1cee99c12…`.
+
+| cell | Frames | lateral p50 / p95 / p99 (m) | rel. heading p50 / p95 / p99 (°) | branch acc. | curv. ahead p50 / p95 (1/m) | abs. pos p95 (m) | abs. heading p95 (°) |
+|---|---|---|---|---|---|---|---|
+| held-out Tracks × training Looks (GATE) | 4096 | 1.005 / 2.197 / 2.817 | 15.6 / 33.6 / 59.5 | 74.7 % | 0.0836 / 0.2181 | 20.27 | 172.9 |
+| train Tracks × training Looks | 4096 | 0.948 / 2.172 / 2.685 | 15.1 / 33.3 / 59.1 | 85.2 % | 0.0427 / 0.1495 | 12.86 | 123.7 |
+| train Tracks × held-out Looks | 4096 | 0.969 / 2.139 / 2.694 | 15.1 / 33.1 / 60.5 | 78.5 % | 0.0552 / 0.1757 | 18.73 | 162.4 |
+| held-out Tracks × held-out Looks | 4096 | 0.978 / 2.159 / 2.668 | 15.4 / 33.7 / 60.0 | 72.9 % | 0.0813 / 0.2153 | 22.08 | 172.8 |
+| Look Probe cyan_car (held-out Tracks) | 4096 | 0.990 / 2.206 / 2.788 | 15.5 / 33.6 / 58.4 | 74.9 % | 0.0837 / 0.2168 | 20.81 | 173.0 |
+| Look Probe magenta_grass (held-out Tracks) | 4096 | 0.989 / 1.997 / 2.403 | 15.1 / 32.9 / 60.1 | 71.8 % | 0.0883 / 0.2125 | 21.73 | 173.4 |
+| Look Probe white_road (held-out Tracks) | 4096 | 0.978 / 2.092 / 2.432 | 14.9 / 31.9 / 59.6 | 72.0 % | 0.0826 / 0.2108 | 21.75 | 172.5 |
+| Look Probe checker_grass (held-out Tracks) | 4096 | 0.988 / 2.138 / 2.653 | 15.4 / 33.3 / 58.5 | 73.7 % | 0.0839 / 0.2140 | 20.71 | 172.5 |
+| Look Probe dim (held-out Tracks) | 4096 | 1.011 / 2.348 / 2.889 | 15.1 / 35.3 / 61.4 | 71.3 % | 0.0862 / 0.2157 | 23.38 | 172.3 |
+| Look Probe bright (held-out Tracks) | 4096 | 0.989 / 2.093 / 2.487 | 15.3 / 32.8 / 59.0 | 72.0 % | 0.0829 / 0.2173 | 21.12 | 172.9 |
+| Look Probe wedge_nose (held-out Tracks) | 4096 | 1.007 / 2.198 / 2.790 | 15.5 / 33.7 / 59.8 | 73.3 % | 0.0832 / 0.2193 | 22.16 | 172.1 |
+| Look Probe decor (held-out Tracks) | 4096 | 1.001 / 2.225 / 2.787 | 15.7 / 34.1 / 58.8 | 70.4 % | 0.0830 / 0.2186 | 22.91 | 173.2 |
+| v1 colour Probe brown_grass (regression) | 4096 | 0.990 / 2.343 / 2.906 | 15.1 / 31.8 / 57.2 | 76.5 % | 0.0824 / 0.2046 | 21.53 | 173.2 |
+| v1 colour Probe light_road (regression) | 4096 | 0.982 / 2.141 / 2.647 | 15.1 / 32.9 / 59.0 | 74.7 % | 0.0842 / 0.2173 | 20.51 | 172.1 |
+| v1 colour Probe blue_car (regression) | 4096 | 1.008 / 2.211 / 2.788 | 15.3 / 33.8 / 58.5 | 79.6 % | 0.0805 / 0.2148 | 15.67 | 173.6 |
+| v1 colour Probe no_kerb (regression) | 4096 | 1.005 / 2.215 / 2.862 | 15.5 / 33.3 / 59.5 | 75.2 % | 0.0831 / 0.2172 | 19.86 | 172.7 |
+| ridge (gate cell, reported only) | 4096 | 0.977 / 1.923 / 2.099 | 15.3 / 30.0 / 58.9 | 72.8 % | 0.0823 / 0.1789 | 19.02 | 172.4 |
+| predict-0 / majority class (gate cell) | 4096 | 0.978 / 1.913 / 2.038 | 15.1 / 29.6 / 58.2 | 72.5 % | 0.0839 / 0.1755 | — | — |
+
+**val: development split, no verdict (lateral p95 2.197 (≤ 0.25) m, p99 2.817 (≤ 0.5) m, rel. heading p95 33.6 (≤ 8.0)°, p99 59.5 (≤ 16.0)°; thresholds version 1)**
+
+=== carcheck vae-v1 on v2 val
+/Users/grue/code/world-action-model/src/wam/compressor.py:616: UserWarning: Checkpoint 'vae-v1': src/wam/compressor.py changed since it was trained (code_sha256 differs); the weights still load
+  comp = load(a.target, device="cpu" if a.cpu else None, root=a.root)
+
+vae-v1 — clean latents (4096 val Frames)
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   21 100.0%    0.398    1.293     180.0     180.0   15.7   13.8   15.8  FAIL
+  section   1155   10 100.0%    0.416    1.293     180.0     180.0   15.6   14.1   15.7  FAIL
+  fast       337    1 100.0%    0.367    0.697     180.0     180.0   15.8   14.0   15.8  FAIL
+  kerb        56    0 100.0%    0.487    0.643     180.0     180.0   15.5   13.3   15.6  FAIL
+
+vae-v1 — noisy latents (+0.1·N)
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   21 100.0%    0.400    1.309     180.0     180.0   15.7   13.8   15.8  FAIL
+  section   1155   10 100.0%    0.418    1.309     180.0     180.0   15.6   14.1   15.7  FAIL
+  fast       337    1 100.0%    0.380    0.713     180.0     180.0   15.8   14.0   15.8  FAIL
+  kerb        56    0 100.0%    0.487    0.650     180.0     180.0   15.5   13.3   15.6  FAIL
+
+vae-v1 — Probe cyan_car (report only)  [Look Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   17 100.0%    0.395    1.302     180.0     180.0   15.7   13.1   15.8  FAIL
+  section   1155    7 100.0%    0.418    1.302     180.0     180.0   15.6   13.2   15.7  FAIL
+  fast       337    1 100.0%    0.365    0.881     180.0     180.0   15.7   13.3   15.9  FAIL
+  kerb        56    0 100.0%    0.499    0.779     180.0     180.0   15.5   13.1   15.6  FAIL
+
+vae-v1 — Probe magenta_grass (report only)  [Look Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   21 100.0%    0.448    1.110     180.0     180.0   14.0   13.5   14.0  FAIL
+  section   1155   10 100.0%    0.452    0.947     180.0     180.0   13.8   13.7   13.9  FAIL
+  fast       337    1 100.0%    0.426    0.780     180.0     180.0   14.1   13.7   14.1  FAIL
+  kerb        56    0 100.0%    0.577    0.816     180.0     180.0   14.0   13.1   14.1  FAIL
+
+vae-v1 — Probe white_road (report only)  [Look Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   43 100.0%    0.305    0.570     180.0     180.0    9.8    7.7    9.9  FAIL
+  section   1155    7 100.0%    0.306    0.560     180.0     180.0    9.8    8.0    9.9  FAIL
+  fast       337    4 100.0%    0.302    0.453     180.0     180.0    9.9    7.8   10.0  FAIL
+  kerb        56    0 100.0%    0.493    0.560     180.0     180.0    9.8    8.1    9.8  FAIL
+
+vae-v1 — Probe checker_grass (report only)  [Look Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   21 100.0%    0.386    1.378     180.0     180.0   14.4   13.8   14.5  FAIL
+  section   1155   10 100.0%    0.413    1.378     180.0     180.0   14.4   14.0   14.4  FAIL
+  fast       337    1 100.0%    0.366    0.596     180.0     180.0   14.5   14.0   14.5  FAIL
+  kerb        56    0 100.0%    0.492    0.580     180.0     180.0   14.4   13.3   14.4  FAIL
+
+vae-v1 — Probe dim (report only)  [Look Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   18 100.0%    0.555    1.393     180.0     180.0   20.8   18.8   20.8  FAIL
+  section   1155    5 100.0%    0.616    1.393     180.0     180.0   20.7   19.2   20.8  FAIL
+  fast       337    2 100.0%    0.513    0.880     180.0     180.0   20.8   19.0   20.8  FAIL
+  kerb        56    0 100.0%    0.488    0.693     180.0     180.0   20.7   18.7   20.8  FAIL
+
+vae-v1 — Probe bright (report only)  [Look Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   27 100.0%    0.342    1.099     180.0     180.0   11.5   10.2   11.6  FAIL
+  section   1155   10 100.0%    0.360    1.099     180.0     180.0   11.4   10.4   11.5  FAIL
+  fast       337    3 100.0%    0.317    0.578     180.0     180.0   11.5   10.3   11.6  FAIL
+  kerb        56    0 100.0%    0.538    0.837     180.0     180.0   11.3    9.9   11.4  FAIL
+
+vae-v1 — Probe wedge_nose (report only)  [Look Probe, heading only]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   91 100.0%    0.408    1.065     180.0     180.0   15.7   14.0   15.8  FAIL
+  section   1155   31 100.0%    0.440    1.065     180.0     180.0   15.6   14.2   15.7  FAIL
+  fast       337    5 100.0%    0.373    1.050     180.0     180.0   15.8   14.2   15.8  FAIL
+  kerb        56    0 100.0%    0.547    0.649     180.0     180.0   15.5   13.5   15.6  FAIL
+
+vae-v1 — Probe decor (report only)  [Look Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   21 100.0%    0.400    1.295     180.0     180.0   15.6   13.8   15.7  FAIL
+  section   1155   10 100.0%    0.429    1.295     180.0     180.0   15.5   14.1   15.6  FAIL
+  fast       337    1 100.0%    0.359    0.784     180.0     180.0   15.7   14.0   15.7  FAIL
+  kerb        56    0 100.0%    0.487    0.615     180.0     180.0   15.4   13.4   15.5  FAIL
+
+vae-v1 — Probe brown_grass (report only)  [v1 colour Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   21 100.0%    0.368    0.890     180.0     180.0   16.3   13.7   16.3  FAIL
+  section   1155   10 100.0%    0.379    0.887     180.0     180.0   16.3   13.9   16.3  FAIL
+  fast       337    1 100.0%    0.331    0.561     180.0     180.0   16.3   13.9   16.4  FAIL
+  kerb        56    0 100.0%    0.472    0.890     180.0     180.0   16.1   13.5   16.2  FAIL
+
+vae-v1 — Probe light_road (report only)  [v1 colour Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   21 100.0%    0.315    0.566     180.0     180.0   14.7   12.7   14.7  FAIL
+  section   1155    9 100.0%    0.302    0.523     180.0     180.0   14.7   13.1   14.7  FAIL
+  fast       337    0 100.0%    0.317    0.469     180.0     180.0   14.7   12.9   14.8  FAIL
+  kerb        56    0 100.0%    0.481    0.566     180.0     180.0   14.6   12.6   14.6  FAIL
+
+vae-v1 — Probe blue_car (report only)  [v1 colour Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   21 100.0%    0.401    1.257     180.0     180.0   15.6   12.8   15.7  FAIL
+  section   1155    6 100.0%    0.418    1.257     180.0     180.0   15.6   13.1   15.7  FAIL
+  fast       337    4 100.0%    0.357    0.687     180.0     180.0   15.7   13.0   15.8  FAIL
+  kerb        56    0 100.0%    0.566    0.634     180.0     180.0   15.4   12.5   15.5  FAIL
+
+vae-v1 — Probe no_kerb (report only)  [v1 colour Probe]
+  slice        n skip  found  pos p95  pos max  head p95  head max   PSNR    car     bg  verdict
+  all       4096   21 100.0%    0.434    1.394     180.0     180.0   15.9   13.9   16.0  FAIL
+  section   1155   10 100.0%    0.464    1.394     180.0     180.0   15.9   14.1   16.0  FAIL
+  fast       337    1 100.0%    0.394    0.805     180.0     180.0   16.0   14.0   16.1  FAIL
+  kerb        56    0 100.0%    0.506    0.643     180.0     180.0   15.8   13.5   15.9  FAIL
+
+clean check: FAIL
