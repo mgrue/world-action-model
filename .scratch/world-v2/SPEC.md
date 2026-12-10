@@ -820,22 +820,52 @@ The marker `"observation": "v2"` lives in a Checkpoint's `card.json` and in a Ru
 
 ([Track-relative readout on the v1 encoders](issues/01-track-relative-readout-on-v1-encoders.md), [Track-relative labels and readout](issues/07-track-relative-labels-and-readout.md), [Interface contract](issues/09-interface-contract.md) decision 6; recipe from Step 10a ticket 01 and `prototypes/01-readout/readout_rel.py`)
 
+> **Amended 2026-12-10: readout version 2.** The world v2 models map found that the flat MLP recipe below (now *readout version 1*) memorises on random Tracks: it sits at or below predict-0 on `vae-v1`, `vae-v2` and lossless pixels alike. Readout version 2 gates lateral and relative heading with one joint conv head over the grid that predicts decomposed targets, and derives the two labels from them. Decided in [Readout recipe on random Tracks](../world-v2-models/issues/02-readout-recipe-on-random-tracks.md), implemented in [Readout version 2 in the harness](../world-v2-models/issues/03-readout-version-2-in-the-harness.md). The version 1 flat MLPs stay as report-only rows. Thresholds stay at version 1 until [Readout threshold revision](../world-v2-models/issues/04-readout-threshold-revision.md) sets version 2.
+
 ### 11.1 API
 
 ```python
 THRESHOLDS = {"version": 1, "lateral_p95_m": 0.25, "lateral_p99_m": 0.5, "rel_heading_p95_deg": 8.0, "rel_heading_p99_deg": 16.0}
+RECIPE = {"version": 2, "gate_head": "decomposed joint conv", "n_train": 131_072, "head_steps": 8000,
+          "targets": ["car_axis", "road_axis", "offset", "nose"], "flat_n_train": 65_536, "flat_steps": 4000}
 
-def fit(encoder: Encoder, ds: Dataset, *, n_train: int = 65_536, seed: int = 0) -> Readout
+def fit(encoder: Encoder, ds: Dataset, *, n_train: int = 131_072, seed: int = 0) -> Readout
+def gate_targets(labels) -> np.ndarray                                              # (n, 8) decomposed targets
+def derive(cols: np.ndarray) -> dict[str, np.ndarray]                               # (n, 8) → lateral_m, rel_heading + parts
 class Readout:
     encoder_card_sha256: str
-    def predict(self, latents: np.ndarray | torch.Tensor) -> dict[str, np.ndarray]   # (N, C, 8, 8) → per-label predictions, MLP and ridge
+    def predict(self, latents: np.ndarray | torch.Tensor) -> dict[str, np.ndarray]   # (N, C, 8, 8) → per-label predictions: gate head, flat_…, ridge_…
     def save(self, path) -> None; @classmethod def load(cls, path, encoder: Encoder) -> Readout   # refuses another Encoder
 def evaluate(encoder: Encoder, readout: Readout, ds: Dataset, split: str = "test") -> dict    # the §11.3 table + verdict
 ```
 
 ### 11.2 Recipe
 
-- **Training Frames:** `n_train` Displaced Frames from `FrameSampler(train, seed=seed, stream=13, displace=True)`, i.e. train Tracks × `look="train"`. The Encoder is frozen.
+- **Training Frames:** `n_train` = 131,072 Displaced Frames from `FrameSampler(train, seed=seed, stream=13, displace=True)`, drawn in 1,024-chunks, i.e. train Tracks × `look="train"`. The Encoder is frozen. (Version 1: 65,536, which are exactly the first 65,536 of this draw.)
+
+#### Readout version 2: the gate head (lateral, relative heading)
+
+- **Targets**, from the labels, in frame coordinates (θ = `theta`, τ = θ − `rel_heading`, lat = `lateral_m`), 8 columns:
+  - car axis (cos 2θ, sin 2θ);
+  - road axis (cos 2τ, sin 2τ);
+  - offset (−lat · sin τ, lat · cos τ) in m, the centreline → car vector;
+  - nose (cos θ, sin θ).
+- **Derived predictions:**
+  - relative heading = ½ atan2(car axis) − ½ atan2(road axis), wrapped to (−90°, 90°];
+  - τ̂ = ½ atan2(road axis), or that + π, whichever lies within 90° of the predicted nose;
+  - lateral = −offset_x · sin τ̂ + offset_y · cos τ̂. So lateral is gated with the predicted nose, as the label is defined.
+- **Head** (one joint net for all 8 columns):
+  - input: the (C, 8, 8) grid, standardised per channel on all `n_train` training Frames, plus 2 coordinate channels (linspace(−1, 1, 8) for x and y);
+  - trunk: 3 × [Conv3×3 → 128, GELU];
+  - attention pooling: 4 heads; logits Conv1×1(128 → 4), softmax over the 64 cells; values Conv1×1(128 → 128) split into 4 × 32 and pooled per head → 128;
+  - MLP: Linear 128 → 256, GELU, Linear 256 → 8;
+  - targets standardised per column, MSE over all columns;
+  - AdamW at lr 1e-3, weight decay 1e-4, cosine schedule over 8,000 steps, batch 256, `torch.manual_seed(seed)`, batches from a seeded `torch.Generator`; trained on the Encoder's device.
+
+#### Readout version 1: the flat MLPs and the ridge (reported)
+
+On the first min(`n_train`, 65,536) training Frames, unchanged, so their rows reproduce the certificate:
+
 - **Input:** the un-pooled (C, 8, 8) grid, flattened.
 - **Label groups**, one MLP each:
   1. lateral (m);
@@ -843,15 +873,16 @@ def evaluate(encoder: Encoder, readout: Readout, ds: Dataset, split: str = "test
   3. branch one-hot (outer / inner / shared), scored by argmax;
   4. curvature ahead;
   5. absolute (x, y, cos θ, sin θ), report-only.
-- **MLP** (gates):
+- **MLP** (lateral and relative heading: the reported "readout version 1 (flat MLP)" row; branch, curvature ahead and absolute pose: the table's columns):
   - Linear(C·64, 512) → GELU → Linear(512, 512) → GELU → Linear(512, K);
   - inputs and targets standardised on the training Frames;
   - AdamW at lr 1e-3, weight decay 1e-4, cosine schedule over 4,000 steps, batch 256, `torch.manual_seed(seed)`.
 - **Ridge** (reported):
   - one fit over all targets;
-  - λ ∈ {1e-2, 1e-1, 1, 10, 100, 1e3, 1e4}, chosen on a 20 % episode hold-out of the training Frames by minimising lateral p95 / 0.25 + relative heading p95 / 8;
+  - λ ∈ {1e-2, 1e-1, 1, 10, 100, 1e3, 1e4}, chosen on a 20 % episode hold-out of the training Frames by minimising lateral p95 / 0.25 + relative heading p95 / 8 (fixed scales, whatever the thresholds version);
   - then refit on all Frames.
 - **Pure function.** `predict` depends only on the Latents, so it can score imagined future Latents from any Encoder. Saved with its Encoder's card hash.
+- **Versioning.** `heads.pt` format 2 holds both readouts and the `RECIPE`; `Readout.load` refuses any other format. `RECIPE` is written to `config.json`, `metrics.json` and the verdict line.
 
 ### 11.3 Report and verdict
 
@@ -868,13 +899,15 @@ def evaluate(encoder: Encoder, readout: Readout, ds: Dataset, split: str = "test
 | predict-0 / majority class (gate cell) | | | | | | | |
 
 - **Errors** are |prediction − label|. Heading errors are wrapped. Absolute position error is the Euclidean distance in metres. Curvature-ahead rows exclude Frames within 10 m before the fork section's entry in travel direction.
-- Plus a **ridge row** on the gate cell (lateral and heading p95, reported only) and a **verdict line**: PASS / FAIL, the four gate numbers against their bars, and `THRESHOLDS["version"]`.
-- **Gate:** the MLP on the gate cell, with lateral p95 ≤ 0.25 m, p99 ≤ 0.5 m, relative heading p95 ≤ 8°, p99 ≤ 16°.
+- Lateral and relative heading come from the version 2 gate head; branch, curvature ahead and absolute pose from the version 1 flat MLPs.
+- Plus, on the gate cell, a **readout version 1 (flat MLP) row** and a **ridge row** (reported only), and a **verdict line**: PASS / FAIL, the four gate numbers against their bars, `RECIPE["version"]` and `THRESHOLDS["version"]`.
+- Plus a **gate-head parts table** (reported), one row per cell: nose accuracy (cos(θ̂ − θ) > 0); car-axis and road-axis errors mod 180° (p50 / p95); the |offset| error against |lateral| (p50 / p95); and lateral with the true travel direction in place of τ̂ (p50 / p95), which is what the Encoder reads without its nose.
+- **Gate:** the version 2 head on the gate cell, with lateral p95 ≤ 0.25 m, p99 ≤ 0.5 m, relative heading p95 ≤ 8°, p99 ≤ 16° (thresholds version 1; [Readout threshold revision](../world-v2-models/issues/04-readout-threshold-revision.md) sets version 2).
   - The bars are ≈ 2× `vae-v1`'s displaced-v1 reference (0.11 m / 3.9° p95). 0.25 m ≈ 0.4 px, which is 1/6 of the 1.55 m Crash margin.
   - IDM-only at its v1 level would fail heading (9–12°), deliberately.
   - Held-out Looks are reported, not gated.
 - **The verdict is on `test`.** `val` is for development.
-- **Threshold revision:** the follow-up map may revise the bar **once**, after `vae-v2` is measured, to `"version": 2`. Then it is frozen.
+- **Readout revision:** the follow-up map may revise the recipe and the bars **once, together**: readout version 2 (above) with `THRESHOLDS["version"] = 2`. Then both are frozen.
 - **CLI:** `python -m wam.readout eval <encoder> [--split val|test] [--n-train N]` writes `runs/readout/<YYYYMMDD-HHMM>-<encoder>/` with `report.md`, `metrics.json`, `heads.pt` and `config.json`. Exit codes: 0 = PASS, 1 = FAIL, 2 = usage or load error. A `val` run prints "development split, no verdict" and exits 0.
 
 ---
@@ -1134,7 +1167,9 @@ Also, as recording facts:
 - `verify` passes;
 - `data/step3-v1` opens with its hash check passing.
 
-**What the follow-up map can assume:** the world v2 dataset, Observation, Encoder protocol, samplers, readout harness and closed-loop sets exist and pass checks 1–7. The follow-up map trains Encoders and WAMs against these interfaces **without changing them**. The only allowed changes are the one-time readout threshold revision (version 2) and new Encoder `kind`s.
+**What the follow-up map can assume:** the world v2 dataset, Observation, Encoder protocol, samplers, readout harness and closed-loop sets exist and pass checks 1–7. The follow-up map trains Encoders and WAMs against these interfaces **without changing them**. The only allowed changes are the one-time readout revision, recipe and thresholds together (version 2), and new Encoder `kind`s.
+
+> **Amended 2026-12-10:** the one-time revision widened from "thresholds" to "recipe + thresholds, once, together", by the user in [Readout recipe on random Tracks](../world-v2-models/issues/02-readout-recipe-on-random-tracks.md). Check 6 runs readout version 2 and still fills every cell; the version 1 flat MLP numbers stay reproducible as a reported row.
 
 ---
 

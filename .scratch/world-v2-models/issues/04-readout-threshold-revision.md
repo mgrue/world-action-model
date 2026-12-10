@@ -27,3 +27,9 @@ What are the readout bars for thresholds version 2, and how much training budget
 ## Comments
 
 - The prototype's `vae-v2` numbers (gate, val): lateral 0.23 / 2.67 m (p50 / p95, nose 84.7 %; 0.62 m p95 with the true direction), relative heading 6.6 / 23.0°. Under any bar near version 1, `vae-v2` fails. That's expected: the Encoder loses the nose, and [An Encoder that keeps the nose](05-an-encoder-that-keeps-the-nose.md) is the next question.
+- Harness numbers (readout version 2, val, gate cell; from [Readout version 2 in the harness](03-readout-version-2-in-the-harness.md)), p50 / p95 / p99:
+  - `vae-v2`: lateral 0.225 / 2.787 / 3.652 m, relative heading 6.5 / 23.0 / 48.2°, nose 85.4 %; lateral with the true direction p95 0.614 m.
+  - `vae-v1`: lateral 0.702 / 3.149 / 3.647 m, relative heading 15.0 / 30.9 / 57.0°, nose 54.9 %.
+  - predict-0: 0.978 / 1.913 / 2.038 m, 15.1 / 29.6 / 58.2°.
+  - v1 reference (displaced v1 Frames, `vae-v1`): 0.067 m / 2.45° p95 (thresholds version 1 were ≈ 2× the flat MLP's 0.11 m / 3.9°).
+- Budget cost: the gate head takes 150 s per 8,000 steps on MPS; encoding the training Frames takes ≈ 3.5 min per 65 k. Reports: [vae-v2](../prototypes/03-readout-v2/report-vae-v2-val.md), [vae-v1](../prototypes/03-readout-v2/report-vae-v1-val.md).
