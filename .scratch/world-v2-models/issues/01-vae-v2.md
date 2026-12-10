@@ -1,7 +1,7 @@
 # vae-v2: the Step 4 VAE recipe on Dataset v2
 
 Labels: wayfinder:prototype
-Status: open
+Status: closed
 Assignee: mgrue
 Blocked by:
 Parent: ../MAP.md
@@ -28,3 +28,21 @@ Tables of carcheck and readout val results, with `vae-v2`, `vae-v1`, the pixel c
 - From world v2 slice 11 (PLAN.md Part 4 results): the readout on `vae-v1` and on a lossless pixel Encoder is at the predict-0 baseline on v2, and the Frames and labels are aligned. Outcome (c) is a live possibility. A good carcheck alone does not answer the readout question.
 - From Step 10a ([ticket 09](../../step10a-jepa/issues/09-jepa-objective-that-keeps-the-car.md)): objectives that can predict the background drop the car. A reconstruction loss weights the car by its pixel share (0.7 %). `vae-v1` kept it on one Track; random backgrounds make the background costlier to reconstruct, so the car's share of the loss falls further.
 - Budget: `vae-v1` trained in ≈ 84 min on MPS. Readout val ≈ 7–9 min, carcheck ≈ 5 min.
+
+### Resolution (2026-12-10)
+
+Prototype run of the Step 4 recipe, unchanged, on Dataset v2: `runs/vae/20261210-1018-vae-v2`, 154.8 min (half `vae-v1`'s throughput). Numbers, loss curves and contact sheet in [RESULTS.md](../prototypes/01-vae-v2/RESULTS.md).
+
+| v2 val | carcheck pos p95 (m) | carcheck head p95 (°) | PSNR / car (dB) | readout lateral p95 (m) | readout rel. heading p95 (°) |
+|---|---|---|---|---|---|
+| `vae-v2` | 0.52 | 39.8 | 38.1 / 30.8 | 2.57 | 37.6 |
+| `vae-v1` | 0.40 | 180 | 15.7 / 13.8 | 2.20 | 33.6 |
+| pixel control | — | — | lossless | 2.35 | — |
+| predict-0 | — | — | — | 1.91 | 29.6 |
+
+**Found:**
+1. `vae-v2` keeps the car (found 100 %, position p95 0.52 m) but loses the **nose**: heading p95 40°, so the carcheck FAILs. That's not Step 10a's failure (car dropped).
+2. The readout sits at or below predict-0 on every cell and Probe. It's no better on fresh Frames of the train Tracks (lateral p95 2.33 m). It reads the Branch (92 % vs 72.5 % majority) but not the car's pose. The decoder places the car at 0.52 m, the MLP at 3.66 m.
+3. Three different inputs (16 dB `vae-v1`, 38 dB `vae-v2`, lossless pixels) give the same readout result. So the readout recipe is the bottleneck, whatever the Encoder.
+
+**Decided (with the user):** outcome **(c)**. File a ticket on the readout recipe (a certified interface, so HITL). `vae-v2` is **not promoted** (the run stays in `runs/`, and the name `vae-v2` is free). The nose loss goes to the map's fog for a later Encoder. An IDM-anchored Encoder isn't filed yet: it would face the same readout.

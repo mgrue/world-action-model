@@ -32,20 +32,21 @@ This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the 
   - **`vae-v1` on v2.** It reconstructs v2 val Frames at ≈ 16 dB PSNR (50 dB on v1). The carcheck finds no nose (heading p95 180°).
   - **The readout risk.** On v2 val, the readout on `vae-v1` is at the predict-0 baseline (lateral p95 2.20 m vs 1.91 m, relative heading p95 33.6° vs 29.6°). So is a lossless space-to-depth pixel Encoder (2.35 m, 16 k training Frames). Frames and labels are aligned (car centroid 0.07 m median from the label pose). So the flat MLP readout finds no car against random backgrounds unless the features isolate it. Gate (thresholds version 1, verdict on `test`): lateral p95 ≤ 0.25 m / p99 ≤ 0.5 m, relative heading p95 ≤ 8° / p99 ≤ 16°.
   - **Step 10a.** On one fixed Track every JEPA objective tried dropped the car (0.7 % of the image). Inverse dynamics (IDM) kept it. Random backgrounds may push a reconstruction VAE the same way. An IDM anchor is the named fallback.
-  - **Budget.** Apple M1 Pro, 16 GB, MPS. `vae-v1` trained in ≈ 84 min. The 194-Token WAM costs ≈ +40 min over `wam-v1`'s ≈ 3 h. A closed-loop gate run takes ≈ 46 min (+20 % on v2), robustness ≈ 3–3.5 h.
+  - **Budget.** Apple M1 Pro, 16 GB, MPS. `vae-v1` trained in ≈ 84 min; the same recipe on Dataset v2 takes ≈ 155 min (161 Frames/s vs 304). The 194-Token WAM costs ≈ +40 min over `wam-v1`'s ≈ 3 h. A closed-loop gate run takes ≈ 46 min (+20 % on v2), robustness ≈ 3–3.5 h.
 
 ## Decisions so far
 
 <!-- one line per closed ticket -->
+- [vae-v2: the Step 4 VAE recipe on Dataset v2](issues/01-vae-v2.md) — the unchanged recipe (155 min on v2) keeps the car (decoder 0.52 m p95, 38 dB) but loses the nose (carcheck heading p95 40°, FAIL). The flat MLP readout stays at or below predict-0 (lateral p95 2.57 m vs 1.91 m), as on `vae-v1` and lossless pixels, so the readout recipe is the bottleneck. Outcome (c): not promoted, readout recipe ticket next; [results](prototypes/01-vae-v2/RESULTS.md)
 
 ## Not yet specified
 
 Future tickets, to be filed as the frontier reaches them:
 
-- **Readout threshold revision**: the one-time revision (thresholds version 2) after `vae-v2`; it depends on ticket 01's outcome.
+- **Readout threshold revision**: the one-time revision (thresholds version 2). Now waits on [Readout recipe on random Tracks](issues/02-readout-recipe-on-random-tracks.md): bars can't be set until some recipe reads the pose.
+- **The Encoder to build on**: `vae-v2` keeps the car but loses the nose (heading p95 40°). A fix to the VAE recipe (nose weighting, longer training: loss still falling at 12k), an IDM-anchored Encoder or an action-conditioned temporal JEPA. Choose once a working readout can judge them.
 - **`wam-v2`**: the 194-Token WAM on the chosen Encoder; training budget and recipe changes, if any.
 - **Closed loop on world v2**: the `gate` verdict and the robustness conditions for `wam-v2`, next to the clean Expert and `wam-v1` as a privileged legacy Driver.
-- **A second Encoder**: IDM-anchored or an action-conditioned temporal JEPA, if `vae-v2` drops the car or misses the readout gate.
 - **Comparison with the fixed-Track results**: what changed, and why.
 - Optional: the Track-count knee recording (30 / 300 / 4,800 Tracks), the split `future_target` Encoder, and the last-Action Observation ablation (SPEC §17).
 
