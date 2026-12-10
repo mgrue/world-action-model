@@ -215,7 +215,7 @@ encoder cost it little. World v2 changes the world, not the model. The buildable
     pass the gate at all is first shown by an Encoder trained on v2 (`vae-v2`), before the one-time
     threshold revision.
 - **Next:** retrain encoders and WAMs on world v2 and compare them with the fixed-Track results
-  (a separate map).
+  ([map](.scratch/world-v2-models/MAP.md); first ticket: `vae-v2`, the Step 4 recipe on Dataset v2).
 
 ## Budget and environment
 - Steps 1 to 4: about a weekend.
