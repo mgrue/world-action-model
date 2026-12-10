@@ -2,7 +2,7 @@
 
 Labels: wayfinder:grilling
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 03-readout-version-2-in-the-harness.md
 Parent: ../MAP.md
 
