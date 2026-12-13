@@ -2,7 +2,7 @@
 
 Labels: wayfinder:prototype
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 03-readout-version-2-in-the-harness.md, 04-readout-threshold-revision.md
 Parent: ../MAP.md
 
