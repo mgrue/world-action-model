@@ -241,7 +241,7 @@ def test_table_has_every_cell(res):
     md = R.report(res, "stub")
     for row in [*c.values(), res["flat"], res["ridge"], res["baseline"]]:
         assert f"| {row['title']} | {N_EVAL} |" in md
-    assert "Gate-head parts" in md and "readout version 2, thresholds version 1" in md
+    assert "Gate-head parts" in md and "readout version 2, thresholds version 2" in md
     assert "development split, no verdict" in md
     json.dumps(res)  # metrics.json-ready
 
@@ -269,12 +269,21 @@ def _gate(lat95, lat99, h95, h99):
     return {"lateral_m": {"p50": 0.0, "p95": lat95, "p99": lat99}, "rel_heading_deg": {"p50": 0.0, "p95": h95, "p99": h99}}
 
 
+def test_frozen_readout_version_2():
+    """Readout version 2 and thresholds version 2 are frozen together, once (SPEC §11.3, §16)."""
+    assert R.RECIPE["version"] == 2 and R.RECIPE["head_steps"] == 8000 and R.RECIPE["n_train"] == 131_072
+    assert R.THRESHOLDS == {"version": 2, "lateral_p95_m": 0.4, "lateral_p99_m": 0.8, "rel_heading_p95_deg": 13.0,
+                            "rel_heading_p99_deg": 24.0}
+    assert [k for k, _, _ in R.GATE] == ["lateral_p95_m", "lateral_p99_m", "rel_heading_p95_deg",
+                                         "rel_heading_p99_deg"]  # the nose is report-only
+
+
 def test_verdict_at_the_thresholds():
     T = R.THRESHOLDS
     bars = (T["lateral_p95_m"], T["lateral_p99_m"], T["rel_heading_p95_deg"], T["rel_heading_p99_deg"])
-    assert bars == (0.25, 0.5, 8.0, 16.0) and T["version"] == 1
+    assert bars == (0.4, 0.8, 13.0, 24.0) and T["version"] == 2  # frozen: world v2 models ticket 04
     v = R.verdict(_gate(*bars), "test")
-    assert v["verdict"] == "PASS" and v["pass"] and v["thresholds_version"] == 1 and v["recipe_version"] == 2
+    assert v["verdict"] == "PASS" and v["pass"] and v["thresholds_version"] == 2 and v["recipe_version"] == 2
     names = [k for k, _, _ in R.GATE]
     for i, name in enumerate(names):
         vals = list(bars)
@@ -282,8 +291,8 @@ def test_verdict_at_the_thresholds():
         v = R.verdict(_gate(*vals), "test")
         assert v["verdict"] == "FAIL"
         assert [k for k, c in v["checks"].items() if not c["pass"]] == [name]
-    assert R.verdict(_gate(0.25, 0.5, float("nan"), 1.0), "test")["verdict"] == "FAIL"
-    assert R.verdict(_gate(None, 0.5, 1.0, 1.0), "test")["verdict"] == "FAIL"
+    assert R.verdict(_gate(0.4, 0.8, float("nan"), 1.0), "test")["verdict"] == "FAIL"
+    assert R.verdict(_gate(None, 0.8, 1.0, 1.0), "test")["verdict"] == "FAIL"
     dev = R.verdict(_gate(9.0, 9.0, 99.0, 99.0), "val")
     assert dev["verdict"] is None and not dev["pass"] and dev["note"] == "development split, no verdict"
     assert "development split, no verdict" in R.verdict_line(dev)

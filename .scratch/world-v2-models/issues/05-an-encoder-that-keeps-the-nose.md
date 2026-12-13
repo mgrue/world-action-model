@@ -8,7 +8,7 @@ Parent: ../MAP.md
 
 ## Question
 
-Which Encoder recipe, trained on Dataset v2, keeps the car's nose as well as its position? Its Latents should pass readout version 2 under thresholds version 2 on val, and it becomes the Encoder that `wam-v2` builds on.
+Which Encoder recipe, trained on Dataset v2, keeps the car's nose as well as its position? Its Latents should pass readout version 2 under thresholds version 2 (lateral p95 ≤ 0.4 m / p99 ≤ 0.8 m, relative heading p95 ≤ 13° / p99 ≤ 24°) on val, and it becomes the Encoder that `wam-v2` builds on.
 
 `vae-v2` (the Step 4 recipe unchanged) keeps the car but loses the nose:
 - carcheck heading p95 40°;
@@ -33,3 +33,4 @@ Measure each on val with readout version 2 and the carcheck, next to `vae-v2` an
 
 - Budget: the VAE recipe on Dataset v2 takes ≈ 155 min. Readout version 2 fit + val eval ≈ 12 min per Encoder (measured in [Readout version 2 in the harness](03-readout-version-2-in-the-harness.md): encoding 131 k Frames ≈ 7 min, head 2.5 min).
 - The nose is a two-colour pattern that is random per Look (body and nose colours both random), and only a few pixels. A reconstruction loss weights it by its pixel share.
+- Thresholds version 2 are set ([Readout threshold revision](04-readout-threshold-revision.md)). Report each candidate's fitted-vs-gate gap: a narrow fail with a small gap may mean the 8,000-step head under-reads it, and goes to the user (the budget is frozen). Nose accuracy is reported, not gated; lateral p99 ≤ 0.8 m needs it at ≈ 98.5 %.

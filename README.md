@@ -122,7 +122,7 @@ uv run python -m wam.compressor promote runs/vae/<run> --name vae-v2         # C
 
 On Dataset v2 (`--data data/step3-v2`), `eval` also scores the eight held-out Look Probes (5 % unreadable allowed; `wedge_nose` gates on heading only) next to the v1 colour Probes. On `data/step3-v1` it reproduces the Step 4 numbers exactly.
 
-The **Track-relative readout** (world v2) asks whether any frozen Encoder's Latents say where the car sits relative to the road. It fits small MLP heads on 65,536 Displaced train Frames and scores held-out Tracks and Looks (lateral p95 ≤ 0.25 m, p99 ≤ 0.5 m; relative heading p95 ≤ 8°, p99 ≤ 16°). It needs Dataset v2:
+The **Track-relative readout** (world v2) asks whether any frozen Encoder's Latents say where the car sits relative to the road. Readout version 2 fits one conv head on 131,072 Displaced train Frames. The head predicts car axis, road axis, offset and nose, and lateral and relative heading are derived from them. It scores held-out Tracks and Looks against thresholds version 2: lateral p95 ≤ 0.4 m, p99 ≤ 0.8 m; relative heading p95 ≤ 13°, p99 ≤ 24°. It needs Dataset v2:
 
 ```sh
 uv run python -m wam.readout eval vae-v1 --split val     # development; prints the table, no verdict

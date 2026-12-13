@@ -820,12 +820,12 @@ The marker `"observation": "v2"` lives in a Checkpoint's `card.json` and in a Ru
 
 ([Track-relative readout on the v1 encoders](issues/01-track-relative-readout-on-v1-encoders.md), [Track-relative labels and readout](issues/07-track-relative-labels-and-readout.md), [Interface contract](issues/09-interface-contract.md) decision 6; recipe from Step 10a ticket 01 and `prototypes/01-readout/readout_rel.py`)
 
-> **Amended 2026-12-10: readout version 2.** The world v2 models map found that the flat MLP recipe below (now *readout version 1*) memorises on random Tracks: it sits at or below predict-0 on `vae-v1`, `vae-v2` and lossless pixels alike. Readout version 2 gates lateral and relative heading with one joint conv head over the grid that predicts decomposed targets, and derives the two labels from them. Decided in [Readout recipe on random Tracks](../world-v2-models/issues/02-readout-recipe-on-random-tracks.md), implemented in [Readout version 2 in the harness](../world-v2-models/issues/03-readout-version-2-in-the-harness.md). The version 1 flat MLPs stay as report-only rows. Thresholds stay at version 1 until [Readout threshold revision](../world-v2-models/issues/04-readout-threshold-revision.md) sets version 2.
+> **Amended 2026-12-10: readout version 2.** The world v2 models map found that the flat MLP recipe below (now *readout version 1*) memorises on random Tracks: it sits at or below predict-0 on `vae-v1`, `vae-v2` and lossless pixels alike. Readout version 2 gates lateral and relative heading with one joint conv head over the grid that predicts decomposed targets, and derives the two labels from them. Decided in [Readout recipe on random Tracks](../world-v2-models/issues/02-readout-recipe-on-random-tracks.md), implemented in [Readout version 2 in the harness](../world-v2-models/issues/03-readout-version-2-in-the-harness.md). The version 1 flat MLPs stay as report-only rows. Thresholds version 2 (lateral p95 ≤ 0.4 m / p99 ≤ 0.8 m, relative heading p95 ≤ 13° / p99 ≤ 24°) and the 8,000-step head budget were set in [Readout threshold revision](../world-v2-models/issues/04-readout-threshold-revision.md); recipe and thresholds are now frozen.
 
 ### 11.1 API
 
 ```python
-THRESHOLDS = {"version": 1, "lateral_p95_m": 0.25, "lateral_p99_m": 0.5, "rel_heading_p95_deg": 8.0, "rel_heading_p99_deg": 16.0}
+THRESHOLDS = {"version": 2, "lateral_p95_m": 0.4, "lateral_p99_m": 0.8, "rel_heading_p95_deg": 13.0, "rel_heading_p99_deg": 24.0}
 RECIPE = {"version": 2, "gate_head": "decomposed joint conv", "n_train": 131_072, "head_steps": 8000,
           "targets": ["car_axis", "road_axis", "offset", "nose"], "flat_n_train": 65_536, "flat_steps": 4000}
 
@@ -902,12 +902,17 @@ On the first min(`n_train`, 65,536) training Frames, unchanged, so their rows re
 - Lateral and relative heading come from the version 2 gate head; branch, curvature ahead and absolute pose from the version 1 flat MLPs.
 - Plus, on the gate cell, a **readout version 1 (flat MLP) row** and a **ridge row** (reported only), and a **verdict line**: PASS / FAIL, the four gate numbers against their bars, `RECIPE["version"]` and `THRESHOLDS["version"]`.
 - Plus a **gate-head parts table** (reported), one row per cell: nose accuracy (cos(θ̂ − θ) > 0); car-axis and road-axis errors mod 180° (p50 / p95); the |offset| error against |lateral| (p50 / p95); and lateral with the true travel direction in place of τ̂ (p50 / p95), which is what the Encoder reads without its nose.
-- **Gate:** the version 2 head on the gate cell, with lateral p95 ≤ 0.25 m, p99 ≤ 0.5 m, relative heading p95 ≤ 8°, p99 ≤ 16° (thresholds version 1; [Readout threshold revision](../world-v2-models/issues/04-readout-threshold-revision.md) sets version 2).
-  - The bars are ≈ 2× `vae-v1`'s displaced-v1 reference (0.11 m / 3.9° p95). 0.25 m ≈ 0.4 px, which is 1/6 of the 1.55 m Crash margin.
-  - IDM-only at its v1 level would fail heading (9–12°), deliberately.
+- **Gate:** the version 2 head on the gate cell, with lateral p95 ≤ 0.4 m, p99 ≤ 0.8 m, relative heading p95 ≤ 13°, p99 ≤ 24° (thresholds version 2, set in [Readout threshold revision](../world-v2-models/issues/04-readout-threshold-revision.md)).
+  - **What a pass means:** the Encoder keeps the pose that the Frames show, close to what is readable from raw pixels. It is a screen, not a promise about driving: closed loop has its own gates.
+  - **Anchor:** the bars are ≈ 1.5× the pixel CNN positive control (decomposed joint targets on raw 64 × 64 Frames, 131,072 Frames, 32,000 steps), rounded: 0.246 / 0.538 m and 8.8 / 15.7° on the val gate cell, nose right 99.8 %. Version 1 sat on that anchor, and the control itself failed two of its four bars.
+  - **Against closed loop:** 0.4 m ≈ 0.6 px, ¼ of the 1.55 m Crash margin; p99 0.8 m ≈ ½ of it. So the bars aren't stricter than driving needs.
+  - **Against `vae-v2`** (val): it fails every bar, even with the true travel direction in place of its nose (lateral p95 0.62 m).
+  - **The nose is report-only.** Lateral is gated with the predicted nose: a flip costs 2·|lateral|, and over half the gate Frames have |lateral| > 0.4 m, so passing lateral p99 needs the nose right on ≈ 98.5 % of Frames where it matters.
+  - No Encoder kind is excluded by design: the version 1 note that IDM-only would fail heading (9–12°, measured on v1) is dropped.
   - Held-out Looks are reported, not gated.
+  - Version 1 (0.25 / 0.5 m, 8 / 16°) was ≈ 2× `vae-v1`'s displaced-v1 reference (0.11 m / 3.9° p95) on one fixed Track.
 - **The verdict is on `test`.** `val` is for development.
-- **Readout revision:** the follow-up map may revise the recipe and the bars **once, together**: readout version 2 (above) with `THRESHOLDS["version"] = 2`. Then both are frozen.
+- **Readout revision:** the follow-up map revised the recipe and the bars **once, together**: readout version 2 (above) with `THRESHOLDS["version"] = 2`. Both are now frozen. The head budget stays at 8,000 steps: on `vae-v2` and `vae-v1`, 16,000 and 32,000 steps don't improve the gate cell, and 32,000 memorises (fitted heading p95 7.9° while gate p99 worsens 43 → 50°).
 - **CLI:** `python -m wam.readout eval <encoder> [--split val|test] [--n-train N]` writes `runs/readout/<YYYYMMDD-HHMM>-<encoder>/` with `report.md`, `metrics.json`, `heads.pt` and `config.json`. Exit codes: 0 = PASS, 1 = FAIL, 2 = usage or load error. A `val` run prints "development split, no verdict" and exits 0.
 
 ---
@@ -1170,6 +1175,8 @@ Also, as recording facts:
 **What the follow-up map can assume:** the world v2 dataset, Observation, Encoder protocol, samplers, readout harness and closed-loop sets exist and pass checks 1–7. The follow-up map trains Encoders and WAMs against these interfaces **without changing them**. The only allowed changes are the one-time readout revision, recipe and thresholds together (version 2), and new Encoder `kind`s.
 
 > **Amended 2026-12-10:** the one-time revision widened from "thresholds" to "recipe + thresholds, once, together", by the user in [Readout recipe on random Tracks](../world-v2-models/issues/02-readout-recipe-on-random-tracks.md). Check 6 runs readout version 2 and still fills every cell; the version 1 flat MLP numbers stay reproducible as a reported row.
+>
+> **Amended 2026-12-13:** thresholds version 2 set and frozen with readout version 2 (8,000 head steps; lateral p95 ≤ 0.4 m / p99 ≤ 0.8 m, relative heading p95 ≤ 13° / p99 ≤ 24°; nose report-only), in [Readout threshold revision](../world-v2-models/issues/04-readout-threshold-revision.md). The one-time revision is used up.
 
 ---
 

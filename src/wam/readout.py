@@ -50,10 +50,13 @@ from . import encoder as E
 from .data import FrameSampler
 from .runs import CHECKPOINTS, _git_info, _new_run_dir, _now, _rel, _sha256, data_path
 
-THRESHOLDS = {"version": 1, "lateral_p95_m": 0.25, "lateral_p99_m": 0.5, "rel_heading_p95_deg": 8.0,
-              "rel_heading_p99_deg": 16.0}
-# Readout version 2 (world v2 models ticket 02, "Readout recipe on random Tracks"): frozen together with
-# THRESHOLDS version 2, once (SPEC §16).
+# THRESHOLDS version 2 (world v2 models ticket 04, "Readout threshold revision"): ≈ 1.5× the pixel CNN positive
+# control at 32k steps (0.246 / 0.538 m, 8.8 / 15.7° on the val gate cell), rounded; the nose is report-only.
+# Frozen together with readout version 2 (SPEC §11.3, §16). Version 1 was 0.25 / 0.5 m, 8 / 16°.
+THRESHOLDS = {"version": 2, "lateral_p95_m": 0.4, "lateral_p99_m": 0.8, "rel_heading_p95_deg": 13.0,
+              "rel_heading_p99_deg": 24.0}
+# Readout version 2 (world v2 models ticket 02, "Readout recipe on random Tracks"; budget kept at 8,000 head steps
+# by ticket 04): frozen together with THRESHOLDS version 2 (SPEC §16).
 RECIPE = {"version": 2, "gate_head": "decomposed joint conv", "n_train": 131_072, "head_steps": 8000,
           "targets": ["car_axis", "road_axis", "offset", "nose"], "flat_n_train": 65_536, "flat_steps": 4000}
 GATE = (("lateral_p95_m", "lateral_m", "p95"), ("lateral_p99_m", "lateral_m", "p99"),
