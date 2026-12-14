@@ -18,6 +18,8 @@ Done when these exist:
 
 This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the user on 2026-12-10, with `vae-v2` as the first ticket. The destination wording is a charting assumption: revise it here if the first tickets change the question.
 
+**Under revision (2026-12-14).** The first item can't be met in scope: no label-free Encoder passes readout version 2, and pose labels are ruled out ([An Encoder that keeps the nose](issues/05-an-encoder-that-keeps-the-nose.md)). The redraw is the open ticket [Redraw the destination after the Encoder plateau](issues/06-redraw-the-destination-after-the-encoder-plateau.md).
+
 ## Notes
 
 - Domain: learning project, a toy world action model mirroring FLUX 3 Action (`PLAN.md`, `README.md`, explainers in `docs/`). Builds on world v2 (PLAN.md Part 4, [map](../world-v2/MAP.md), [SPEC](../world-v2/SPEC.md)), implemented and certified (`python -m wam.certify`: PASS, `runs/certify/20261210-0824-certificate/`).
@@ -41,10 +43,13 @@ This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the 
 - [Readout recipe on random Tracks](issues/02-readout-recipe-on-random-tracks.md) — direct lateral / relative-heading targets make every head memorise. **Decomposed targets read**: car axis, road axis, offset and nose, one joint conv head over the grid, with lateral and relative heading derived. On `vae-v2` val: lateral p50 0.23 m, rel. heading p50 6.6° (predict-0: 0.98 m / 15°). The pixel positive control reads 0.34 m / 12° p95, and v1 is kept (0.068 m / 2.5°). With the user: **readout version 2**, frozen once with thresholds v2; lateral gated with the predicted nose; [results](prototypes/02-readout-recipe/RESULTS.md)
 - [Readout version 2 in the harness](issues/03-readout-version-2-in-the-harness.md) — built: `RECIPE` version 2 in `wam.readout`, `heads.pt` format 2, SPEC §11 / §16 amended. The flat MLPs reproduce version 1 bit for bit. Harness on val matches the prototype: `vae-v2` lateral p50 0.225 m, rel. heading p50 6.5°, nose 85.4 %; `vae-v1` on v1 0.067 m / 2.45° p95. Check 6 PASS. ≈ 12 min per Encoder; [results](prototypes/03-readout-v2/RESULTS.md)
 - [Readout threshold revision](issues/04-readout-threshold-revision.md) — readout version 2 frozen with **thresholds version 2**: lateral p95 ≤ 0.4 m / p99 ≤ 0.8 m, relative heading p95 ≤ 13° / p99 ≤ 24°, ≈ 1.5× the pixel CNN positive control at 32k steps (0.246 m / 8.8° p95). A pass is a screen ("keeps the pose the pixels show"), checked against the 1.55 m Crash margin. Head budget stays 8,000 steps (16k / 32k don't help `vae-v2` or `vae-v1`; 32k memorises). Nose report-only (lateral p99 already needs ≈ 98.5 %). No IDM exclusion; [results](prototypes/04-readout-budget/RESULTS.md)
+- [An Encoder that keeps the nose](issues/05-an-encoder-that-keeps-the-nose.md) — **no Encoder promoted.** Nine label-free recipes over three rounds (λ, nose weight, IDM, temporal JEPA, forward prediction, 64 channels, class maps from render masks) share one plateau: lateral p95 2.1–2.96 m, rel. heading p95 20.6–24.7°, nose 79–91 %. Fitted ≈ gate, so no under-reading. A pose-supervised ceiling (`sup16`, diagnostic only) passes (0.222 m / 8.3° p95), so the gap is the training signal. With the user: no pose labels, stop and redraw; [results](prototypes/05-nose-encoder/RESULTS.md)
 
 ## Not yet specified
 
 Future tickets, to be filed as the frontier reaches them:
+
+_All of it hangs on [Redraw the destination after the Encoder plateau](issues/06-redraw-the-destination-after-the-encoder-plateau.md): it may be kept, reshaped or ruled out of scope._
 
 - **`wam-v2`**: the 194-Token WAM on the chosen Encoder; training budget and recipe changes, if any.
 - **Closed loop on world v2**: the `gate` verdict and the robustness conditions for `wam-v2`, next to the clean Expert and `wam-v1` as a privileged legacy Driver.
