@@ -2,7 +2,7 @@
 
 Labels: wayfinder:task
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 06-redraw-the-destination-after-the-encoder-plateau.md
 Parent: ../MAP.md
 
