@@ -12,13 +12,13 @@ An answer, with numbers, to: **can a WAM trained on world v2 drive held-out rand
 
 Done when these exist:
 
-- a frozen Encoder Checkpoint trained on Dataset v2, with its readout verdict on `test`;
-- a WAM Checkpoint on that Encoder (the 194-Token model of world v2 SPEC §10), with its closed-loop gate verdict on the v2 `gate` set and a robustness run;
+- a frozen Encoder Checkpoint trained on Dataset v2, with its readout verdict on `test`: **`vae-v2`**, the best label-free Encoder, its screen FAIL recorded as a finding;
+- a WAM Checkpoint on that Encoder (the 194-Token model of world v2 SPEC §10), with its closed-loop gate verdict on the v2 `gate` set and a robustness run; the closed loop is the judge, not the readout. On a gate FAIL, an attribution run on the pose-supervised ceiling Encoder;
 - a comparison with the fixed-Track results (`vae-v1`, `wam-v1`: Step 4, Step 7, Step 9), written up in `RESULTS.md` here and in PLAN.md.
 
 This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the user on 2026-12-10, with `vae-v2` as the first ticket. The destination wording is a charting assumption: revise it here if the first tickets change the question.
 
-**Under revision (2026-12-14).** The first item can't be met in scope: no label-free Encoder passes readout version 2, and pose labels are ruled out ([An Encoder that keeps the nose](issues/05-an-encoder-that-keeps-the-nose.md)). The redraw is the open ticket [Redraw the destination after the Encoder plateau](issues/06-redraw-the-destination-after-the-encoder-plateau.md).
+**Redrawn on 2026-12-14** in [Redraw the destination after the Encoder plateau](issues/06-redraw-the-destination-after-the-encoder-plateau.md): no label-free Encoder passes readout version 2, and pose labels stay ruled out, so the Encoder's screen no longer gates the route. The three-Frame Observation may settle the nose flip that the single-Frame readout can't.
 
 ## Notes
 
@@ -44,19 +44,19 @@ This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the 
 - [Readout version 2 in the harness](issues/03-readout-version-2-in-the-harness.md) — built: `RECIPE` version 2 in `wam.readout`, `heads.pt` format 2, SPEC §11 / §16 amended. The flat MLPs reproduce version 1 bit for bit. Harness on val matches the prototype: `vae-v2` lateral p50 0.225 m, rel. heading p50 6.5°, nose 85.4 %; `vae-v1` on v1 0.067 m / 2.45° p95. Check 6 PASS. ≈ 12 min per Encoder; [results](prototypes/03-readout-v2/RESULTS.md)
 - [Readout threshold revision](issues/04-readout-threshold-revision.md) — readout version 2 frozen with **thresholds version 2**: lateral p95 ≤ 0.4 m / p99 ≤ 0.8 m, relative heading p95 ≤ 13° / p99 ≤ 24°, ≈ 1.5× the pixel CNN positive control at 32k steps (0.246 m / 8.8° p95). A pass is a screen ("keeps the pose the pixels show"), checked against the 1.55 m Crash margin. Head budget stays 8,000 steps (16k / 32k don't help `vae-v2` or `vae-v1`; 32k memorises). Nose report-only (lateral p99 already needs ≈ 98.5 %). No IDM exclusion; [results](prototypes/04-readout-budget/RESULTS.md)
 - [An Encoder that keeps the nose](issues/05-an-encoder-that-keeps-the-nose.md) — **no Encoder promoted.** Nine label-free recipes over three rounds (λ, nose weight, IDM, temporal JEPA, forward prediction, 64 channels, class maps from render masks) share one plateau: lateral p95 2.1–2.96 m, rel. heading p95 20.6–24.7°, nose 79–91 %. Fitted ≈ gate, so no under-reading. A pose-supervised ceiling (`sup16`, diagnostic only) passes (0.222 m / 8.3° p95), so the gap is the training signal. With the user: no pose labels, stop and redraw; [results](prototypes/05-nose-encoder/RESULTS.md)
+- [Redraw the destination after the Encoder plateau](issues/06-redraw-the-destination-after-the-encoder-plateau.md) — stay in world v2: `wam-v2` on `vae-v2` (promoted, `test` verdict on record even as FAIL), closed loop as the judge; attribution on `sup16` only on a gate FAIL; SPEC §17 optionals out of scope
 
 ## Not yet specified
 
 Future tickets, to be filed as the frontier reaches them:
 
-_All of it hangs on [Redraw the destination after the Encoder plateau](issues/06-redraw-the-destination-after-the-encoder-plateau.md): it may be kept, reshaped or ruled out of scope._
-
-- **`wam-v2`**: the 194-Token WAM on the chosen Encoder; training budget and recipe changes, if any.
-- **Closed loop on world v2**: the `gate` verdict and the robustness conditions for `wam-v2`, next to the clean Expert and `wam-v1` as a privileged legacy Driver.
-- **Comparison with the fixed-Track results**: what changed, and why.
-- Optional: the Track-count knee recording (30 / 300 / 4,800 Tracks), the split `future_target` Encoder, and the last-Action Observation ablation (SPEC §17).
+- **Attribution on a gate FAIL**: a WAM on `sup16` (the pose-supervised ceiling, diagnostic only), to separate the Encoder from the WAM. Graduates only if [Closed loop for wam-v2](issues/09-closed-loop-for-wam-v2.md) fails.
+- **Comparison with the fixed-Track results**: what changed, and why; written up here and in PLAN.md. Its shape depends on the closed-loop verdict.
 
 ## Out of scope
 
 - Changing world v2 (simulator, Tracks, Looks, Expert, Dataset v2, Observation, gates), except readout version 2 (recipe + thresholds, once).
 - An on-board camera, a real R/C car, more than one car.
+- The SPEC §17 optionals (the Track-count knee, the split `future_target` Encoder, the last-Action Observation ablation): multi-hour training jobs past the redrawn destination; the knee and the ablation are better asked once `wam-v2`'s verdict is known ([Redraw the destination after the Encoder plateau](issues/06-redraw-the-destination-after-the-encoder-plateau.md)).
+- Pose-label training signals for the promoted Encoder (ruled out with the user, 2026-12-13 and 2026-12-14); `sup16` is used only as a diagnostic.
+- A world v3 (zoom, ego-centric crop, a bigger car): a possible fresh effort, not charted now.
