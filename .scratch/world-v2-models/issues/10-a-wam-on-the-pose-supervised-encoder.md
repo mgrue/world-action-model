@@ -2,7 +2,7 @@
 
 Labels: wayfinder:task
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 08-wam-v2-on-vae-v2.md
 Parent: ../MAP.md
 
