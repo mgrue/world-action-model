@@ -145,6 +145,9 @@ caffeinate -i uv run python -m wam.policy train --name v1
 #    if it is interrupted, continue exactly where it stopped:
 caffeinate -i uv run python -m wam.policy train --resume runs/wam/<run>
 
+#    on world v2: a frozen Encoder other than vae-v1 (default) and Dataset v2
+caffeinate -i uv run python -m wam.policy train --name v2 --encoder vae-v2 --data data/step3-v2
+
 # 3. look at runs/wam/<run>/samples.png, then freeze it and commit checkpoints/wam-v1/
 uv run python -m wam.policy promote runs/wam/<run> --name wam-v1
 

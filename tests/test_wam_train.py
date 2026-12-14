@@ -132,3 +132,22 @@ def test_config_from_encoder(tiny_data, tiny_root, tmp_path):
     bad = {**SMOKE, "steps": 2, "data": str(tiny_data), "model": {**TINY, "latent_channels": 8}}
     with pytest.raises(ValueError, match="latent_channels"):
         T.train(bad, tmp_path, device="cpu", root=tiny_root)
+
+
+def test_cli_encoder(tiny_data, tiny_root, tmp_path):  # `policy train --encoder` picks the frozen Encoder
+    import shutil
+
+    from wam import policy as P
+
+    root = tmp_path / "ck"
+    shutil.copytree(tiny_root, root)
+    shutil.copytree(root / "vae-v1", root / "vae-x")
+    card = json.loads((root / "vae-x" / "card.json").read_text())
+    (root / "vae-x" / "card.json").write_text(json.dumps({**card, "name": "vae-x"}))
+    P.main(["train", "--steps", "2", "--data", str(tiny_data), "--cpu", "--runs", str(tmp_path / "runs"),
+            "--root", str(root), "--arch", json.dumps(TINY), "--batch", "4", "--eval-windows", "16",
+            "--encoder", "vae-x"])
+    (run,) = (tmp_path / "runs").iterdir()
+    cfg = json.loads((run / "config.json").read_text())
+    assert cfg["encoder"] == "vae-x" and cfg["provenance"]["encoder"] == "vae-x"
+    assert cfg["provenance"]["encoder_card_sha256"] == T.encoder_card_sha256("vae-x", root)

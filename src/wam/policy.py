@@ -361,7 +361,7 @@ def cmd_train(a) -> int:
             print(f"invalid configuration: {exc}", file=sys.stderr)
             return 2
         cfg: dict = {"name": a.name, "steps": T.QUICK_STEPS if a.quick else a.steps, "seed": a.seed,
-                     "data": a.data, "model": model}
+                     "data": a.data, "encoder": a.encoder, "model": model}
         if a.batch is not None:
             cfg["batch"] = a.batch
         if a.eval_windows is not None:
@@ -442,6 +442,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     tr.add_argument("--quick", action="store_true", help="3,200 steps")
     tr.add_argument("--seed", type=int, default=0)
     tr.add_argument("--data", default=DEFAULT_DATA)
+    tr.add_argument("--encoder", default=DEFAULT_RECIPE["encoder"], help="frozen Encoder Checkpoint name")
     tr.add_argument("--set", action="append", metavar="KEY=VALUE", help="a ModelConfig switch, e.g. video_stream=false")
     tr.add_argument("--cpu", action="store_true")
     tr.add_argument("--resume", type=Path, metavar="RUN")
