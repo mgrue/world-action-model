@@ -22,3 +22,7 @@ AFK. **A diagnostic, never the destination's Encoder:** pose labels stay ruled o
 - A reading:
   - **passes / near the gates:** the Encoder is the bottleneck, and the WAM can drive random Tracks from a pose-rich Observation;
   - **fails like `wam-v2`:** the WAM recipe or the Observation (no State, random Tracks) is the bottleneck, whatever the Encoder.
+
+## Comments
+
+- 2026-12-14, from [Closed loop for wam-v2](09-closed-loop-for-wam-v2.md): every Driver crashes on the v2 `gate` set, so compare **survival** as well as the gates. Crash Tick median: `wam-v2` 25, zero-steer 16, `wam-v1` 17. `wam-v1` is no reference here: its absolute State only fits the v1 Track. Re-run `crash_modes.py` and `steer_bias.py` from [the results](../prototypes/09-closed-loop-wam-v2/RESULTS.md) on the `sup16` run. The telling number is the steer's correlation with the lateral offset: `wam-v2` 0.02, the Expert −0.62.

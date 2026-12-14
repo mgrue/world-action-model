@@ -47,12 +47,13 @@ This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the 
 - [Redraw the destination after the Encoder plateau](issues/06-redraw-the-destination-after-the-encoder-plateau.md) — stay in world v2: `wam-v2` on `vae-v2` (promoted, `test` verdict on record even as FAIL), closed loop as the judge; attribution on `sup16` only on a gate FAIL; SPEC §17 optionals out of scope
 - [Promote vae-v2 with its test verdict](issues/07-promote-vae-v2-with-its-test-verdict.md) — `checkpoints/vae-v2` promoted (forced past the carcheck FAIL); readout version 2 on `test`: **FAIL**, lateral p95 2.77 m / p99 3.69 m, rel. heading p95 22.2° / p99 36.6°, nose 84.5 %, matching val; 0.62 m p95 with the true direction
 - [wam-v2 on vae-v2](issues/08-wam-v2-on-vae-v2.md) — the Step 7 recipe unchanged (32k steps, ≈ 3 h 50): §9 offline gates **FAIL**, steer RMSE 0.54 (predict-zero 0.62, `wam-v1` with its State Token 0.063), commit 0.51, follow 0.69; promoted with `--force` as `checkpoints/wam-v2`. With the user: gate set only, attribution now
+- [Closed loop for wam-v2](issues/09-closed-loop-for-wam-v2.md) — **gate FAIL**: 120 / 120 crashes (median 1.7 s, zero-steer 1.1 s), Pace 0.026, no robustness run. The steer ignores the pose (corr. with lateral 0.02) and follows the Direction prior. Nose flips aren't the cause (same steer whether the nose reads right or wrong). `wam-v1` (absolute State, one Track) also crashes 120 / 120, so it's no reference on v2; [results](prototypes/09-closed-loop-wam-v2/RESULTS.md)
 
 ## Not yet specified
 
 Future tickets, to be filed as the frontier reaches them:
 
-- **Comparison with the fixed-Track results**: what changed, and why; written up here and in PLAN.md. Its shape depends on the closed-loop verdict.
+- **Comparison with the fixed-Track results**: what changed, and why; written up here and in PLAN.md. The closed-loop verdict is in (FAIL, every episode crashes). Its "why" waits on the attribution ([A WAM on the pose-supervised Encoder](issues/10-a-wam-on-the-pose-supervised-encoder.md)).
 
 ## Out of scope
 
