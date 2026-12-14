@@ -2,7 +2,7 @@
 
 Labels: wayfinder:grilling
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 05-an-encoder-that-keeps-the-nose.md
 Parent: ../MAP.md
 
