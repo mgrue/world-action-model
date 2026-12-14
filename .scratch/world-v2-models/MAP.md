@@ -13,7 +13,7 @@ An answer, with numbers, to: **can a WAM trained on world v2 drive held-out rand
 Done when these exist:
 
 - a frozen Encoder Checkpoint trained on Dataset v2, with its readout verdict on `test`: **`vae-v2`**, the best label-free Encoder, its screen FAIL recorded as a finding;
-- a WAM Checkpoint on that Encoder (the 194-Token model of world v2 SPEC §10), with its closed-loop gate verdict on the v2 `gate` set and a robustness run; the closed loop is the judge, not the readout. On a gate FAIL, an attribution run on the pose-supervised ceiling Encoder;
+- a WAM Checkpoint on that Encoder (the 194-Token model of world v2 SPEC §10), with its closed-loop gate verdict on the v2 `gate` set (robustness only if it passes); the closed loop is the judge, not the readout. Plus an attribution run, a WAM on the pose-supervised ceiling Encoder, because `wam-v2` fails offline;
 - a comparison with the fixed-Track results (`vae-v1`, `wam-v1`: Step 4, Step 7, Step 9), written up in `RESULTS.md` here and in PLAN.md.
 
 This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the user on 2026-12-10, with `vae-v2` as the first ticket. The destination wording is a charting assumption: revise it here if the first tickets change the question.
@@ -46,12 +46,12 @@ This is world v2 SPEC §17 ("Hand-offs to the follow-up map"). Charted with the 
 - [An Encoder that keeps the nose](issues/05-an-encoder-that-keeps-the-nose.md) — **no Encoder promoted.** Nine label-free recipes over three rounds (λ, nose weight, IDM, temporal JEPA, forward prediction, 64 channels, class maps from render masks) share one plateau: lateral p95 2.1–2.96 m, rel. heading p95 20.6–24.7°, nose 79–91 %. Fitted ≈ gate, so no under-reading. A pose-supervised ceiling (`sup16`, diagnostic only) passes (0.222 m / 8.3° p95), so the gap is the training signal. With the user: no pose labels, stop and redraw; [results](prototypes/05-nose-encoder/RESULTS.md)
 - [Redraw the destination after the Encoder plateau](issues/06-redraw-the-destination-after-the-encoder-plateau.md) — stay in world v2: `wam-v2` on `vae-v2` (promoted, `test` verdict on record even as FAIL), closed loop as the judge; attribution on `sup16` only on a gate FAIL; SPEC §17 optionals out of scope
 - [Promote vae-v2 with its test verdict](issues/07-promote-vae-v2-with-its-test-verdict.md) — `checkpoints/vae-v2` promoted (forced past the carcheck FAIL); readout version 2 on `test`: **FAIL**, lateral p95 2.77 m / p99 3.69 m, rel. heading p95 22.2° / p99 36.6°, nose 84.5 %, matching val; 0.62 m p95 with the true direction
+- [wam-v2 on vae-v2](issues/08-wam-v2-on-vae-v2.md) — the Step 7 recipe unchanged (32k steps, ≈ 3 h 50): §9 offline gates **FAIL**, steer RMSE 0.54 (predict-zero 0.62, `wam-v1` with its State Token 0.063), commit 0.51, follow 0.69; promoted with `--force` as `checkpoints/wam-v2`. With the user: gate set only, attribution now
 
 ## Not yet specified
 
 Future tickets, to be filed as the frontier reaches them:
 
-- **Attribution on a gate FAIL**: a WAM on `sup16` (the pose-supervised ceiling, diagnostic only), to separate the Encoder from the WAM. Graduates only if [Closed loop for wam-v2](issues/09-closed-loop-for-wam-v2.md) fails.
 - **Comparison with the fixed-Track results**: what changed, and why; written up here and in PLAN.md. Its shape depends on the closed-loop verdict.
 
 ## Out of scope
