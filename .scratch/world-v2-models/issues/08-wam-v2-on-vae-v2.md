@@ -2,7 +2,7 @@
 
 Labels: wayfinder:prototype
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 07-promote-vae-v2-with-its-test-verdict.md
 Parent: ../MAP.md
 
