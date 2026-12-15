@@ -28,6 +28,7 @@ from toycar.expert import fork_reference
 from toycar.observe import OBS_OFFSETS, Observation
 
 from . import carcheck as cc
+from .model import pose_features
 
 # -- thresholds (SPEC §9.1–§9.3; set before any trained model, §9.6) -------------------------
 STEP7 = {"vs_start": 0.5, "vs_min": 1.05}
@@ -266,6 +267,7 @@ class Inputs:
     speed: np.ndarray  # (n,) float32 Speed reading at t
     instr: np.ndarray  # (n,) Instruction ids
     state: np.ndarray  # (n, 5) State features: privileged, only a LegacyPolicy reads them
+    pose: np.ndarray  # (n, POSE_DIM) pose features: privileged, only a WAM with the Pose State Token reads them
     labels: np.ndarray  # (n, H, 2) clean actions
     e: np.ndarray
     t: np.ndarray
@@ -283,13 +285,17 @@ def inputs(w: Windows) -> Inputs:
     frames = np.empty((n, len(OBS_OFFSETS), 64, 64, 3), np.uint8)
     speed = np.empty(n, np.float32)
     state = np.empty((n, 5), np.float32)
+    lat, head = np.empty(n), np.empty(n)
     for j in range(n):
         ej, tj = int(e[j]), int(t[j])
         frames[j] = es.frames(ej, [tj + o for o in OBS_OFFSETS], w.look)
         speed[j] = es.speed_reading(ej, [tj])[0]
         state[j] = State(*map(float, a["states"][ej, tj])).features()
+        lab = es.labels(ej, [tj])
+        lat[j], head[j] = lab["lateral_m"][0], lab["rel_heading"][0]
+    pose = pose_features(lat, head, a["states"][e, t, 3]).reshape(n, -1)
     labels = a["clean"][e[:, None], t[:, None] + np.arange(H)].astype(np.float64)
-    return Inputs(frames, speed, a["instruction"][e].astype(np.int64), state, labels, e, t)
+    return Inputs(frames, speed, a["instruction"][e].astype(np.int64), state, pose, labels, e, t)
 
 
 def sample_chunks(policy, x: Inputs, n_samples: int, seed: int, *, n_steps: int = 10, cfg_action: float = 1.0,
@@ -303,7 +309,8 @@ def sample_chunks(policy, x: Inputs, n_samples: int, seed: int, *, n_steps: int 
     acts, frames = [], []
     for i in range(0, n, per):
         sl = slice(i, i + per)
-        priv = {"state_features": x.state[sl]} if getattr(policy, "legacy", False) else {}
+        priv = {"state_features": x.state[sl]} if getattr(policy, "legacy", False) else \
+            {"pose": x.pose[sl]} if policy.config.pose_token else {}
         res = policy.act(x.observation(sl), **priv, n_samples=n_samples, n_steps=n_steps, cfg_action=cfg_action,
                          cfg_video=cfg_video, seed=g, return_latents=decode)
         acts.append(res.actions)

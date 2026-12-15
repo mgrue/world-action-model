@@ -10,7 +10,9 @@
 A Policy sees the Observation only: `load(name).act(observation, seed=…)` with a `toycar.observe.Observation`
 (Frames at t − 6, t − 3, t, the Speed reading, the Instruction). A Checkpoint or Run without the
 `"observation": "v2"` marker (`wam-v1`) loads as a `LegacyPolicy`, a privileged Driver that also reads the true
-State: `act(observation, state_features=…)`.
+State: `act(observation, state_features=…)`. A WAM trained with the Pose State Token (`pose_token=true`) is a
+privileged diagnostic too: `act(observation, pose=…)` with `model.pose_features` of the true pose; it is never
+promoted.
 """
 
 from __future__ import annotations
@@ -35,10 +37,11 @@ from . import encoder as Enc
 from . import flow
 from .legacy import LABEL as LEGACY_LABEL
 from .legacy import STATE_DIM, LegacyWAM, compressor_card_sha256
-from .model import NULL, OBSERVATION, WAM, ModelConfig
+from .model import NULL, OBSERVATION, POSE_DIM, WAM, ModelConfig
 from .runs import CHECKPOINTS, _now, _read_weights, _rel, data_path
 
 INSTRUCTION_IDS = {"outer": 0, "inner": 1, "any": 2, "null": NULL}
+POSE_LABEL = "privileged (Pose State Token)"
 WATCHED = ("model.py", "flow.py")  # files that define what the weights mean (SPEC §16.6)
 
 
@@ -84,11 +87,18 @@ def _check_observation(obs: Observation) -> int:
 
 
 class Policy:
-    """A trained WAM (EMA weights) on the Observation, with its frozen Encoder. Never sees the State."""
+    """A trained WAM (EMA weights) on the Observation, with its frozen Encoder. Never sees the State, except
+    with the Pose State Token (`config.pose_token`): then it is privileged and also reads the true pose."""
 
     legacy = False
-    privileged = False
-    label = "learned"
+
+    @property
+    def privileged(self) -> bool:
+        return self.config.pose_token
+
+    @property
+    def label(self) -> str:
+        return POSE_LABEL if self.config.pose_token else "learned"
 
     def __init__(self, model: WAM, encoder, *, card: dict | None = None, name: str | None = None,
                  source: Path | None = None, run_config: dict | None = None) -> None:
@@ -106,17 +116,29 @@ class Policy:
         self.horizon = self.config.horizon
         self.future_k = self.config.future_k
 
-    def act(self, obs: Observation, *, n_samples: int = 1, n_steps: int = 10, cfg_action: float = 1.0,
+    def act(self, obs: Observation, *, pose=None, n_samples: int = 1, n_steps: int = 10, cfg_action: float = 1.0,
             cfg_video: float = 1.0, seed: int | torch.Generator | None = None,
             return_latents: bool = False, noise: tuple[Tensor | None, Tensor] | None = None) -> ActResult:
         """Action Chunks for a batch of Observations; each is repeated n_samples times along the batch.
 
-        `noise = (x_z, x_a)` of shapes (B·n_samples, K, C, 8, 8) | None and (B·n_samples, H, 2), row-major
-        (row, sample), replaces the draw from `seed` (Step 9 SPEC §11); ignored by the regression objective."""
+        `pose` (B, POSE_DIM) = `model.pose_features` of the true pose: required with the Pose State Token,
+        refused without it. `noise = (x_z, x_a)` of shapes (B·n_samples, K, C, 8, 8) | None and
+        (B·n_samples, H, 2), row-major (row, sample), replaces the draw from `seed` (Step 9 SPEC §11); ignored
+        by the regression objective."""
         B = _check_observation(obs)
         ins = instruction_ids(np.asarray(obs.instruction), B)
         z = self.encoder.encode(torch.tensor(np.asarray(obs.frames))).clone()  # (B, 3, C, 8, 8)
         speed = torch.as_tensor(np.asarray(obs.speed, np.float32))
+        if self.config.pose_token:
+            if pose is None:
+                raise ValueError("this WAM has the Pose State Token: act needs pose= (privileged; it cannot run "
+                                 "as a Learned Driver)")
+            p = torch.as_tensor(np.asarray(pose, np.float32))
+            if tuple(p.shape) != (B, POSE_DIM):
+                raise ValueError(f"pose must be ({B}, {POSE_DIM}), got {tuple(p.shape)}")
+            speed = torch.cat([speed[:, None], p], 1)
+        elif pose is not None:
+            raise ValueError("pose= given to a WAM without the Pose State Token")
         return self._act(z, speed, ins, n_samples=n_samples, n_steps=n_steps, cfg_action=cfg_action,
                          cfg_video=cfg_video, seed=seed, return_latents=return_latents, noise=noise)
 
@@ -158,8 +180,8 @@ class Policy:
     def sample(self, obs_z: Tensor, speed: Tensor, instr: Tensor, *, n_steps: int = 10, cfg_action: float = 1.0,
                cfg_video: float = 1.0, generator: torch.Generator | None = None,
                noise: tuple[Tensor | None, Tensor] | None = None) -> tuple[Tensor | None, Tensor]:
-        """obs_z (B,3,C,8,8), speed (B,), instr (B,) long → (future Latents (B,K,C,8,8) normalised | None,
-        actions (B,H,2) normalised)."""
+        """obs_z (B,3,C,8,8), speed (B,) (or (B, 1 + POSE_DIM) with the pose), instr (B,) long → (future Latents
+        (B,K,C,8,8) normalised | None, actions (B,H,2) normalised)."""
         return flow.sample(self.model, self.config, obs_z.to(self.device), speed.to(self.device),
                            instr.to(self.device), n_steps=n_steps, cfg_action=cfg_action, cfg_video=cfg_video,
                            generator=generator, noise=noise)
@@ -170,7 +192,7 @@ class LegacyPolicy(Policy):
     every report labels it "privileged (legacy State input)" (world v2 SPEC §10.4)."""
 
     legacy = True
-    privileged = True
+    privileged = True  # class attributes shadow Policy's properties
     label = LEGACY_LABEL
 
     def __init__(self, model: LegacyWAM, compressor: C.Compressor, **kw) -> None:
@@ -282,6 +304,8 @@ def promote(run: Path, name: str, *, force: bool = False, root: Path = CHECKPOIN
     cfg = json.loads((run / "config.json").read_text())
     if not is_v2(cfg):
         raise ValueError(f"{run} is a legacy (State-input) Run; v1 Checkpoints are frozen and not promoted")
+    if ModelConfig.from_dict(cfg["model"]).pose_token:
+        raise ValueError(f"{run} has the Pose State Token: a privileged diagnostic, never promoted")
     metrics = json.loads((run / "metrics.json").read_text())
     verdict = metrics["verdict"]
     if verdict != "PASS" and not force:

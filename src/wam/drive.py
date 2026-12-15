@@ -28,7 +28,7 @@ from toycar.look import LookSpec, RenderParams
 from toycar.observe import Observation, Observer
 from toycar.state import Direction, Info, StartSpec, State
 from toycar.physics import wrap
-from toycar.track import Track, TrackSpec
+from toycar.track import Track, TrackSpec, relative_labels
 
 # -- Stress conditions (Step 9 SPEC §8.1, world v2 SPEC §12.2) -------------------------------
 COLOUR_CONDITIONS = ("brown_grass", "light_road", "blue_car", "no_kerb")  # v1 colour Probes
@@ -308,7 +308,9 @@ class PolicyDriver:
     """A Policy executing `execute_k` actions of a selected Chunk per replan; never averages Chunks.
 
     It reads the Observation only. Wrapping a `LegacyPolicy` (`wam-v1`) it is a privileged Driver: it also reads
-    the true States' features from `privileged`, and reports label it "privileged (legacy State input)"."""
+    the true States' features from `privileged`, and reports label it "privileged (legacy State input)". Wrapping
+    a WAM with the Pose State Token it is privileged too: it computes the Track-relative pose of the true States
+    (`toycar.track.relative_labels`, as Dataset v2's labels) and reports label it "privileged (Pose State Token)"."""
 
     needs_frames = True
 
@@ -316,7 +318,10 @@ class PolicyDriver:
                  keep_candidates: bool = False, imagine: bool = False) -> None:
         self.policy = policy
         self.legacy = bool(getattr(policy, "legacy", False))
+        self.pose = bool(getattr(policy.config, "pose_token", False)) and not self.legacy
         self.privileged = bool(getattr(policy, "privileged", False))
+        if self.pose and not self.privileged:
+            raise ValueError("a WAM with the Pose State Token must be a privileged Driver")
         self.horizon = int(policy.horizon)
         if scheme.execute_k > self.horizon:
             raise ValueError(f"execute_k {scheme.execute_k} exceeds the Policy's horizon {self.horizon}")
@@ -335,6 +340,11 @@ class PolicyDriver:
     def reset(self, specs, envs, states, infos, observers=None) -> None:
         n = len(specs)
         self.seeds = [int(sp.seed) for sp in specs]
+        if self.pose:
+            if envs is None or infos is None:
+                raise ValueError(f"{self.name}: the Pose State Token needs the privileged envs and Infos in reset")
+            self.tracks = [env.track for env in envs]
+            self.directions = [info.direction for info in infos]
         self.queue: list[list[np.ndarray]] = [[] for _ in range(n)]
         self.prev: list[np.ndarray | None] = [None] * n
 
@@ -352,12 +362,22 @@ class PolicyDriver:
                 xs_a.append(a)
         return (None if xs_z[0] is None else torch.cat(xs_z)), torch.cat(xs_a)
 
+    def _pose(self, js: Sequence[int], states: Sequence[State]) -> np.ndarray:
+        """(n, POSE_DIM) pose features of the true States of episodes js."""
+        from .model import pose_features
+
+        rows = [relative_labels(self.tracks[j], s.x, s.y, s.theta, self.directions[j]) for j, s in zip(js, states)]
+        return pose_features([r.lateral_m for r in rows], [r.rel_heading for r in rows],
+                             [s.v for s in states]).reshape(len(rows), -1)
+
     def _sample(self, obs: Observation, feats: np.ndarray | None, seeds: list[int], tick: int):
         sc = self.scheme
         kw = dict(n_samples=sc.n_samples, n_steps=sc.n_steps, cfg_action=sc.cfg_action, cfg_video=sc.cfg_video,
                   return_latents=self.imagine)
         if self.legacy:
             kw["state_features"] = feats
+        elif self.pose:
+            kw["pose"] = feats
         if self.regression:
             return self.policy.act(obs, seed=0, **kw)
         return self.policy.act(obs, noise=self._noise(seeds, tick), **kw)
@@ -367,6 +387,8 @@ class PolicyDriver:
             raise ValueError(f"{self.name}: a PolicyDriver needs Observations")
         if self.legacy and privileged is None:
             raise ValueError(f"{self.name}: a LegacyPolicy needs the privileged States")
+        if self.pose and privileged is None:
+            raise ValueError(f"{self.name}: a WAM with the Pose State Token needs the privileged States")
         sc, H, n = self.scheme, self.horizon, len(rows)
         replanned = np.zeros(n, bool)
         selected = np.full(n, -1, np.int64)
@@ -378,7 +400,8 @@ class PolicyDriver:
             sub = need[b0:b0 + max(1, self.batch)]
             js = [rows[r] for r in sub]
             o = Observation(obs.frames[sub], obs.speed[sub], obs.instruction[sub])
-            feats = np.stack([privileged[0][r].features() for r in sub]) if self.legacy else None
+            feats = np.stack([privileged[0][r].features() for r in sub]) if self.legacy else \
+                self._pose(js, [privileged[0][r] for r in sub]) if self.pose else None
             t0 = time.perf_counter()
             res = self._sample(o, feats, [self.seeds[j] for j in js], int(tick))
             ms = 1000 * (time.perf_counter() - t0) / len(sub)

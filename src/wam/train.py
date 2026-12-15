@@ -30,7 +30,7 @@ from . import encoder as Enc
 from . import evaluate as E
 from . import flow
 from .data import WindowSampler
-from .model import OBSERVATION, ModelConfig, build, n_params
+from .model import OBSERVATION, ModelConfig, build, n_params, pose_features
 from .runs import (CHECKPOINTS, REPO, _git_info, _new_run_dir, _now, _read_weights, _rel, _save_atomic, _sha256,
                    _sync, _Tee, data_path)
 
@@ -108,22 +108,34 @@ def ema_update(ema: nn.Module, model: nn.Module, decay: float) -> None:
 RAW_KEYS = ("obs_frames", "speed_reading", "future_frames", "instruction", "actions")
 
 
-def render_batch(w, idx) -> dict[str, np.ndarray]:
+def render_batch(w, idx, pose: bool = False) -> dict[str, np.ndarray]:
     """The WAM's model inputs and targets from v2 Windows: the Observation's Frames and Speed reading, the
-    future Frames, the Instruction and the actions. No State: it is a label only (world v2 SPEC §5.4)."""
+    future Frames, the Instruction and the actions. No State: it is a label only (world v2 SPEC §5.4). Only
+    the privileged Pose State Token reads it: `pose=True` adds `pose` (B, POSE_DIM) = `pose_features` of the
+    Window's Track-relative labels and true speed."""
     items = [w[int(i)] for i in idx]
-    return {k: np.stack([it[k] for it in items]) for k in RAW_KEYS}
+    out = {k: np.stack([it[k] for it in items]) for k in RAW_KEYS}
+    if not pose:
+        return out
+    out["pose"] = pose_features([it["labels"]["lateral_m"] for it in items],
+                                [it["labels"]["rel_heading"] for it in items],
+                                [it["state_raw"][3] for it in items]).reshape(len(items), -1)
+    return out
 
 
 def to_batch(raw: dict, enc, cfg: ModelConfig, dev: torch.device) -> dict:
     """Encode the 3 + K Frames of each Window in one Encoder call; Latents are cloned out of inference mode
-    (SPEC §16.9). obs (B, 3, C, 8, 8), fut (B, K, C, 8, 8) | None, speed (B,), instr (B,), actions (B, H, 2)."""
+    (SPEC §16.9). obs (B, 3, C, 8, 8), fut (B, K, C, 8, 8) | None, speed (B,), instr (B,), actions (B, H, 2).
+    With `pose_token`, `speed` is the conditioning input (B, 1 + POSE_DIM) = Speed reading ‖ pose features."""
     obs = torch.from_numpy(np.ascontiguousarray(raw["obs_frames"]))
     fut = torch.from_numpy(np.ascontiguousarray(raw["future_frames"]))
     n_obs = obs.shape[1]
     z = enc.encode(torch.cat([obs, fut], 1))
+    speed = torch.as_tensor(raw["speed_reading"], dtype=torch.float32, device=dev)
+    if cfg.pose_token:
+        speed = torch.cat([speed[:, None], torch.as_tensor(raw["pose"], dtype=torch.float32, device=dev)], 1)
     return {"obs": z[:, :n_obs].clone(), "fut": z[:, n_obs:].clone() if cfg.video_stream else None,
-            "speed": torch.as_tensor(raw["speed_reading"], dtype=torch.float32, device=dev),
+            "speed": speed,
             "instr": torch.as_tensor(raw["instruction"], dtype=torch.long, device=dev),
             "actions": torch.as_tensor(raw["actions"], dtype=torch.float32, device=dev)}
 
@@ -135,7 +147,7 @@ class ValSet:
     def __init__(self, ds, cfg: ModelConfig, enc, n: int, dev: torch.device, seed: int = 0) -> None:
         w = ds.split("val").eval_subset(n, horizon=cfg.horizon, future_frames=cfg.future_frames)
         self.cfg, self.n = cfg, len(w)
-        parts = [to_batch(render_batch(w, range(i, min(i + VAL_CHUNK, len(w)))), enc, cfg, dev)
+        parts = [to_batch(render_batch(w, range(i, min(i + VAL_CHUNK, len(w))), cfg.pose_token), enc, cfg, dev)
                  for i in range(0, len(w), VAL_CHUNK)]
         self.batch = {k: (None if parts[0][k] is None else torch.cat([p[k] for p in parts])) for k in parts[0]} \
             if parts else None
@@ -326,7 +338,7 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
     w_int = 0
     model.train()
     for step in range(start + 1, steps + 1):
-        raw = render_batch(windows, sampler.indices(B))
+        raw = render_batch(windows, sampler.indices(B), mcfg.pose_token)
         batch = to_batch(raw, enc, mcfg, dev)
         d = flow.draw(mcfg, B, gen).to(dev)
         loss, parts = flow.loss(model, mcfg, batch, d)

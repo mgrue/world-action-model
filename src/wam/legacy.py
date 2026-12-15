@@ -44,6 +44,8 @@ class LegacyWAM(WAM):
     def __init__(self, cfg: ModelConfig) -> None:
         if cfg.latent_channels != LATENT_CHANNELS:
             raise ValueError(f"the legacy network reads {LATENT_CHANNELS}-channel Latents, got {cfg.latent_channels}")
+        if cfg.pose_token:
+            raise ValueError("the legacy network has a State Token; pose_token is a v2 switch")
         super().__init__(cfg)
 
     def _cond_in(self, d: int) -> None:

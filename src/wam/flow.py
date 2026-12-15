@@ -5,7 +5,7 @@ All random draws come from a CPU `torch.Generator` and are then moved to the dev
 
 The model's clean inputs are obs_z (B, 3, C, 8, 8) and speed (B,). Flow never looks inside them: the legacy v1
 network (`wam.legacy`) is sampled through the same functions with obs (B, 16, 8, 8) and its State features
-(B, 5) in the speed slot.
+(B, 5) in the speed slot, and a WAM with the Pose State Token with (B, 5) = Speed reading ‖ pose features.
 """
 
 from __future__ import annotations

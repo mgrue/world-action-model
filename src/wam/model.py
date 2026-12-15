@@ -6,6 +6,11 @@ observed Frames at t − 6, t − 3, t (3 × 16) · sensor (1) · Instruction (1
 194 Tokens at the defaults. The observed Frames sit at RoPE times −6, −3, 0; the sensor Token carries the Speed
 reading / 10. `latent_channels` is the Encoder's C, so a Token is a 2 × 2 cell of C channels.
 
+`pose_token=True` adds the Pose State Token after the sensor Token (195 Tokens): the car's exact Track-relative
+pose `pose_features(lateral_m, rel_heading, v)` = (lateral / 2.5 m, cos, sin of the relative heading, speed / 10).
+It is privileged (CONTEXT.md, Pose State Token): such a WAM is a diagnostic, sampled with the conditioning input
+(B, 1 + POSE_DIM) = Speed reading ‖ pose features in place of the Speed reading (B,).
+
 The v1 network (one observed Frame and a State Token, 162 Tokens) lives on only in `wam.legacy`.
 """
 
@@ -34,10 +39,12 @@ FRAME_TOKENS = GRID * GRID  # 16
 OBS_TIMES = OBS_OFFSETS  # RoPE times of the observed Frames, oldest first: −6, −3, 0
 N_OBS = len(OBS_TIMES)
 SPEED_SCALE = 10.0  # the sensor Token reads speed / 10
+LATERAL_SCALE = 2.5  # m, the road half-width (toycar.track.ROAD_HALF_WIDTH_M): the Pose State Token's lateral unit
+POSE_DIM = 4  # lateral / 2.5, cos and sin of the relative heading, speed / 10
 ACTION_DIM = 2
 NULL = 3  # the Null Instruction's id (outer 0, inner 1, any 2 come from Step 3)
 N_INSTR = 4
-STREAMS = ("obs", "sensor", "instr", "fut", "act")
+STREAMS = ("obs", "sensor", "pose", "instr", "fut", "act")  # "pose" only with pose_token
 OBSERVATION = "v2"  # the layout marker in card.json, config.json and checkpoint.pt (world v2 SPEC §10.4)
 OBJECTIVES = ("flow", "regression")
 HORIZONS = (4, 8, 16)
@@ -59,6 +66,7 @@ class ModelConfig:
     horizon: int = 16
     future_stride: int = 2
     p_uncond: float = 0.1
+    pose_token: bool = False  # the privileged Pose State Token (a diagnostic; never promoted)
     action_mean: tuple[float, float] = (0.0, 0.077)
     action_std: tuple[float, float] = (0.618, 0.373)
 
@@ -82,6 +90,7 @@ class ModelConfig:
         for f in ("mlp_ratio", "video_loss_weight", "action_loss_weight", "t_shift", "p_uncond"):
             fix(f, float)
         fix("video_stream", bool)
+        fix("pose_token", bool)
         for f in ("action_mean", "action_std"):
             v = tuple(float(x) for x in getattr(self, f))
             if len(v) != ACTION_DIM:
@@ -144,7 +153,10 @@ class ModelConfig:
 
     @property
     def stream_lengths(self) -> dict[str, int]:
-        lens = {"obs": N_OBS * FRAME_TOKENS, "sensor": 1, "instr": 1}
+        lens = {"obs": N_OBS * FRAME_TOKENS, "sensor": 1}
+        if self.pose_token:
+            lens["pose"] = 1
+        lens["instr"] = 1
         if self.video_stream:
             lens["fut"] = FRAME_TOKENS * self.n_future
         lens["act"] = self.horizon
@@ -154,8 +166,15 @@ class ModelConfig:
     def n_tokens(self) -> int:
         return sum(self.stream_lengths.values())
 
+    @property
+    def cond_shape(self) -> tuple[int, ...]:
+        """Per-row shape of the conditioning input: () the Speed reading, or (1 + POSE_DIM,) with the pose."""
+        return (1 + POSE_DIM,) if self.pose_token else ()
+
     def to_dict(self) -> dict:
         d = dataclasses.asdict(self)
+        if not self.pose_token:  # off: the dict (config.json, cards) stays as it was before the switch existed
+            del d["pose_token"]
         d["action_mean"], d["action_std"] = list(self.action_mean), list(self.action_std)
         return d
 
@@ -191,10 +210,17 @@ def tail_ids(cfg: ModelConfig) -> Tensor:
 
 
 def position_ids(cfg: ModelConfig) -> Tensor:
-    """(N, 3) long (t, h, w) per token, in the order observed Frames (t − 6, t − 3, t), sensor, Instruction,
-    future Frames, actions. The sensor and the Instruction sit at (0, 0, 0)."""
+    """(N, 3) long (t, h, w) per token, in the order observed Frames (t − 6, t − 3, t), sensor, [pose,]
+    Instruction, future Frames, actions. The sensor, the pose and the Instruction sit at (0, 0, 0)."""
     obs = [frame_ids(tau) for tau in OBS_TIMES]
-    return torch.cat([*obs, torch.zeros(2, 3, dtype=torch.long), tail_ids(cfg)])
+    return torch.cat([*obs, torch.zeros(3 if cfg.pose_token else 2, 3, dtype=torch.long), tail_ids(cfg)])
+
+
+def pose_features(lateral_m, rel_heading, v) -> np.ndarray:
+    """The Pose State Token's input: (…, POSE_DIM) float32 (lateral / 2.5 m, cos, sin of the relative heading,
+    speed / 10) from Track-relative labels (`toycar.track.relative_labels`) and the true speed (m/s)."""
+    lat, h, v = (np.asarray(x, np.float64) for x in (lateral_m, rel_heading, v))
+    return np.stack([lat / LATERAL_SCALE, np.cos(h), np.sin(h), v / SPEED_SCALE], -1).astype(np.float32)
 
 
 def patchify(z: Tensor) -> Tensor:
@@ -282,6 +308,8 @@ class WAM(nn.Module):
         d = cfg.d
         self.frame_in = nn.Linear(cfg.patch_dim, d)  # shared by observed and future Frames
         self._cond_in(d)
+        if cfg.pose_token:  # created only when on, so the switch off keeps the parameter init order
+            self.pose_in = nn.Linear(POSE_DIM, d)
         self.instr = nn.Embedding(N_INSTR, d)  # outer, inner, any, null
         self.act_in = nn.Linear(ACTION_DIM, d)
         self.t_in = nn.Sequential(nn.Linear(T_EMBED, d, bias=False), nn.SiLU(), nn.Linear(d, d, bias=False))
@@ -308,14 +336,22 @@ class WAM(nn.Module):
         return position_ids(self.cfg)
 
     def clean_tokens(self, obs: Tensor, cond: Tensor) -> list[Tensor]:
-        """Observed-Frame Tokens (B, 48, d) and the sensor Token (B, 1, d) from obs_z (B, 3, C, 8, 8), speed (B,)."""
+        """Observed-Frame Tokens (B, 48, d), the sensor Token (B, 1, d) and, with `pose_token`, the Pose State
+        Token (B, 1, d) from obs_z (B, 3, C, 8, 8) and cond: the Speed reading (B,), or (B, 1 + POSE_DIM) =
+        Speed reading ‖ `pose_features`."""
         want = (N_OBS, *self.cfg.latent_shape)
         if tuple(obs.shape[1:]) != want:
             raise ValueError(f"obs_z must be (B, {', '.join(map(str, want))}), got {tuple(obs.shape)}")
-        if tuple(cond.shape) != (obs.shape[0],):
-            raise ValueError(f"speed must be (B,) = ({obs.shape[0]},), got {tuple(cond.shape)}")
-        sensor = self.sensor_in((cond.to(obs.dtype) / SPEED_SCALE)[:, None])
-        return [self.frame_in(patchify(obs).flatten(1, 2)), sensor[:, None]]
+        B, shape = obs.shape[0], self.cfg.cond_shape
+        if tuple(cond.shape) != (B, *shape):
+            what = "speed" if not shape else "speed ‖ pose features"
+            raise ValueError(f"{what} must be {(B, *shape)}, got {tuple(cond.shape)}")
+        cond = cond.to(obs.dtype)
+        speed = cond[:, 0] if shape else cond
+        toks = [self.frame_in(patchify(obs).flatten(1, 2)), self.sensor_in((speed / SPEED_SCALE)[:, None])[:, None]]
+        if self.cfg.pose_token:
+            toks.append(self.pose_in(cond[:, 1:])[:, None])
+        return toks
 
     def _init(self) -> None:
         for m in self.modules():
@@ -353,7 +389,7 @@ class WAM(nn.Module):
         toks.append(self.act_in(x_act))
         x = torch.cat(toks, 1)
         t = t.to(x.dtype)
-        clean = sum(list(lens.values())[:3])  # observed Frames, sensor (or State), Instruction
+        clean = x.shape[1] - lens.get("fut", 0) - lens["act"]  # observed Frames, sensor (or State), [pose,] Instruction
         noised = x.shape[1] - clean
         t_tok = torch.cat([torch.zeros(B, clean, device=x.device, dtype=x.dtype), t[:, None].expand(B, noised)], 1)
         vec = self.t_in(timestep_embedding(t_tok))
