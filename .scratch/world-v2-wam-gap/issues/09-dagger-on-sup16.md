@@ -3,7 +3,7 @@
 Labels: wayfinder:prototype
 Status: open
 Assignee:
-Blocked by: 04-a-pose-state-token-run-on-sup16.md
+Blocked by: 04-a-pose-state-token-run-on-sup16.md, 10-parallel-rendering-and-a-cuda-device.md
 Parent: ../MAP.md
 
 ## Question
@@ -17,6 +17,8 @@ Does training on the states the WAM itself reaches, labelled by the Expert, fix 
 The Expert is a privileged controller, so labels are free; the closed loop already runs it as a shadow Expert.
 
 Blocked by the Pose State Token Run only for sequencing (one job at a time, and its reading sets the expectations). DAgger on `sup16` is informative whatever that Run shows, because `sup16` already reads the pose well (nose 99.8 %, 0.22 m / 8.3°).
+
+**Best run on a rented CUDA GPU** (agreed with the user, 2026-12-15): it is the biggest job on the map, both halves gain (rollouts with larger batches than 24 episodes, retraining with parallel rendering), and the M1 Pro stays free for the Pose State Token Run meanwhile. Hence also blocked by [Parallel rendering and a CUDA device](10-parallel-rendering-and-a-cuda-device.md), which brings the `cuda` device, a certify on the rented machine and the decision on how rented hours count against the budget. The DAgger store must be copyable between machines; the rollout batch size is a design choice here.
 
 HITL: the design choices below are agreed with the user before any GPU time; the reading too. New code goes in `src/` with tests. Budget: set in the ticket (a rough first guess is ≈ 8 GPU-hours for 3 rounds).
 
