@@ -21,6 +21,6 @@ Inputs (all closed tickets; no new runs):
 
 ## Check
 
-- `RESULTS.md` in this folder: the destination's question, the answer with numbers, what changed from the fixed Track and why, and the open question (WAM recipe vs the missing State), each claim linked to its ticket.
+- `RESULTS.md` in this folder: the destination's question, the answer with numbers, what changed from the fixed Track and why, and the open question (WAM recipe vs the missing State), linked to the side-track [World v2 WAM gap: recipe or State](../../world-v2-wam-gap/MAP.md), each claim linked to its ticket. Decided with the user on 2026-12-15: write it now, without waiting for the side-track; the side-track adds its own PLAN.md paragraph later.
 - A PLAN.md Part 4 section that summarises it and links to it.
 - The user has reviewed both.

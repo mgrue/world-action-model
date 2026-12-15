@@ -63,3 +63,4 @@ Future tickets, to be filed as the frontier reaches them:
 - The SPEC §17 optionals (the Track-count knee, the split `future_target` Encoder, the last-Action Observation ablation): multi-hour training jobs past the redrawn destination; the knee and the ablation are better asked once `wam-v2`'s verdict is known ([Redraw the destination after the Encoder plateau](issues/06-redraw-the-destination-after-the-encoder-plateau.md)).
 - Pose-label training signals for the promoted Encoder (ruled out with the user, 2026-12-13 and 2026-12-14); `sup16` is used only as a diagnostic.
 - A world v3 (zoom, ego-centric crop, a bigger car): a possible fresh effort, not charted now.
+- Whether the remaining gap is the WAM recipe or the missing State, and a pretrained frozen Encoder: multi-hour training past this map's answer, charted with the user on 2026-12-15 as the side-track [World v2 WAM gap: recipe or State](../world-v2-wam-gap/MAP.md).

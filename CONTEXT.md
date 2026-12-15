@@ -263,3 +263,11 @@ _Avoid_: pair (when more than two Frames), Window (that is the world action mode
 **Learned Driver**:
 A Driver that receives only the Observation, never State or Infos; every Policy is one. The Expert and the Saboteurs are privileged Drivers. A legacy Checkpoint that needs State input runs as a privileged Driver and is labelled so in reports.
 _Avoid_: model driver, policy (when meaning the Driver)
+
+**Pose State Token**:
+A diagnostic Token that hands a world v2 WAM the car's exact Track-relative pose: lateral offset, relative heading (cos, sin) and speed, from the simulator. Privileged, so a Policy trained with it runs as a privileged Driver and is never promoted. It asks whether the WAM recipe drives when the pose doesn't have to be read from Latents. Not the legacy v1 State Token, which held the absolute pose.
+_Avoid_: State Token (that is v1's absolute pose), pose input
+
+**Screen**:
+A short WAM training Run (8k steps instead of 32k) that ranks recipe variants against a baseline trained the same way, judged on the closed-loop `dev` set. A Screen's winner earns a full-length Run.
+_Avoid_: pilot, smoke run (that checks only that training runs)

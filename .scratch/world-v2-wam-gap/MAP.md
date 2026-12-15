@@ -1,0 +1,50 @@
+# World v2 WAM gap: recipe or State
+
+Labels: wayfinder:map
+Status: open
+Tracker: local markdown — tickets are files in `issues/`, each with `Parent: ../MAP.md`.
+Ticket header fields: `Labels:` (wayfinder type), `Status:` (open/closed), `Assignee:` (empty = unclaimed — the claim), `Blocked by:` (ticket files; unblocked when all are closed).
+Frontier = open, unblocked, unassigned tickets in `issues/`.
+
+## Destination
+
+An answer, with numbers, to: **with pose-readable Latents (`sup16`), is the remaining closed-loop gap on world v2 the WAM recipe, the missing State, or both?** The stretch goal is a WAM that passes the v2 closed-loop `gate` set. The map records the best `gate` result it reached either way.
+
+Done when these exist, or the **40 GPU-hour** budget is spent (then the map records what it has):
+
+- the recipe diagnosis: a Scheme sweep and four Screens on `sup16`, the Screen winner trained at full length with its `gate` verdict, and the winner re-run on `vae-v2`, the real label-free Encoder;
+- the State diagnosis: a WAM on `sup16` with a Pose State Token, Screened and trained at full length, with its `gate` verdict;
+- the pretrained-Encoder branch: a frozen pretrained Encoder kind with its readout version 2 screen, and a WAM on it only if it clearly beats the label-free plateau;
+- a write-up in `RESULTS.md` here and a paragraph in PLAN.md.
+
+Side-track of [World v2 models](../world-v2-models/MAP.md), charted with the user on 2026-12-15. That map's answer was "no": `wam-v2` on `vae-v2` crashes within ≈ 2 s, and even the WAM on the pose-supervised `sup16` crashes in 98 % of `gate` episodes ([A WAM on the pose-supervised Encoder](../world-v2-models/issues/10-a-wam-on-the-pose-supervised-encoder.md)).
+
+## Notes
+
+- Domain: learning project, a toy world action model mirroring FLUX 3 Action (`PLAN.md`, `README.md`). Vocabulary follows repo-root `CONTEXT.md`, which gained **Pose State Token** and **Screen** for this map.
+- **This map trains models** through the existing CLIs (`wam.policy train --encoder … --set KEY=VALUE`, `wam.closedloop eval`, `wam.readout eval`). New code goes in `src/` with tests when a ticket needs it. Throwaway code stays in `prototypes/`.
+- **Budget: 40 GPU-hours** on the one M1 Pro (16 GB, MPS). Every ticket records the GPU time it used, and the map keeps the running total below. One job at a time on MPS. The user runs long jobs **overnight**, so tickets that train should leave a queue script (`prototypes/<ticket>/queue.sh`) that runs unattended under `caffeinate -i`, with progress printouts.
+- Budget used: 0 h of 40.
+- **Baseline:** the WAM on `sup16` from the parent map (`runs/wam/20261214-2250-diag-sup16`; closed loop `runs/drive/20261215-0236-20261214-2250-diag-sup16`): `gate` crashes 98.3 %, median crash Tick 127 (8.5 s), Pace 0.176, steer vs lateral corr. −0.15 (the Expert's −0.51), offline steer RMSE 0.405.
+- **Diagnostics stay Runs.** `sup16` (`runs/proto-nose/20261214-1213-sup16`, loaded from its Run directory) and every WAM on it or with a Pose State Token are never promoted. A Promoted Checkpoint is only possible for a WAM on a label-free Encoder that passes the `gate`.
+- **Ranking rule for Screens** (decided at charting): 8k steps each, against an 8k baseline Screen of the unchanged recipe. Rank by the closed loop on the `dev` set (60 episodes): median crash Tick and the steer's correlation with the lateral offset. Offline numbers (EMA val action loss, k ≤ 4 steer RMSE) are a sanity check. The `gate` set is used only for full-length Runs.
+- The verdict is the v2 closed-loop `gate` (crashes ≤ 5 %, Pace ratio ≥ 0.85, followed ≥ 95 %, balance 30–70 %). Robustness runs only on a `gate` pass.
+- Crash-mode scripts from the parent map: [`crash_modes.py`, `steer_bias.py`](../world-v2-models/prototypes/09-closed-loop-wam-v2/).
+- Git: single local repo, no branches. Commit to `master` with `Claim: <ticket> (world v2 WAM gap)` / `Resolve: <ticket> (world v2 WAM gap)`. `.scratch` is gitignored, so add with `git add -f`.
+
+## Decisions so far
+
+<!-- one line per closed ticket -->
+
+## Not yet specified
+
+- **DAgger** (Expert-labelled states the WAM itself reaches, added to the data): graduates if the Pose State Token Run also fails the `gate`, because then exact pose plus the recipe can't drive and covariate shift is the prime suspect. It changes Dataset v2 and needs a data loop.
+- **A WAM on the pretrained Encoder**: only if the readout screen clearly beats the label-free plateau (the bar is set in that ticket).
+- **Combining the winners**: if both the recipe winner and the Pose State Token help, whether the combination passes.
+- **The write-up**: `RESULTS.md` and a PLAN.md paragraph; its shape depends on the diagnosis.
+
+## Out of scope
+
+- Pose-label training signals for a promoted Encoder (ruled out on the parent map); `sup16` and the Pose State Token are diagnostics only.
+- Changing world v2 (simulator, Tracks, Looks, Expert, Observation, gates) or a world v3 (zoom, ego-centric crop, a bigger or marked car).
+- Spending past 40 GPU-hours without the user redrawing the budget.
