@@ -24,7 +24,7 @@ Side-track of [World v2 models](../world-v2-models/MAP.md), charted with the use
 - Domain: learning project, a toy world action model mirroring FLUX 3 Action (`PLAN.md`, `README.md`). Vocabulary follows repo-root `CONTEXT.md`, which gained **Pose State Token** and **Screen** for this map.
 - **This map trains models** through the existing CLIs (`wam.policy train --encoder … --set KEY=VALUE`, `wam.closedloop eval`, `wam.readout eval`). New code goes in `src/` with tests when a ticket needs it. Throwaway code stays in `prototypes/`.
 - **Budget: 40 GPU-hours** on the one M1 Pro (16 GB, MPS). Every ticket records the GPU time it used, and the map keeps the running total below. One job at a time on MPS. The user runs long jobs **overnight**, so tickets that train should leave a queue script (`prototypes/<ticket>/queue.sh`) that runs unattended under `caffeinate -i`, with progress printouts.
-- Budget used: 0 h of 40.
+- Budget used: 1.5 h of 40 (Scheme sweep 1.5).
 - **Baseline:** the WAM on `sup16` from the parent map (`runs/wam/20261214-2250-diag-sup16`; closed loop `runs/drive/20261215-0236-20261214-2250-diag-sup16`): `gate` crashes 98.3 %, median crash Tick 127 (8.5 s), Pace 0.176, steer vs lateral corr. −0.15 (the Expert's −0.51), offline steer RMSE 0.405.
 - **Diagnostics stay Runs.** `sup16` (`runs/proto-nose/20261214-1213-sup16`, loaded from its Run directory) and every WAM on it or with a Pose State Token are never promoted. A Promoted Checkpoint is only possible for a WAM on a label-free Encoder that passes the `gate`.
 - **Ranking rule for Screens** (decided at charting): 8k steps each, against an 8k baseline Screen of the unchanged recipe. Rank by the closed loop on the `dev` set (60 episodes): median crash Tick and the steer's correlation with the lateral offset. Offline numbers (EMA val action loss, k ≤ 4 steer RMSE) are a sanity check. The `gate` set is used only for full-length Runs.
@@ -35,6 +35,7 @@ Side-track of [World v2 models](../world-v2-models/MAP.md), charted with the use
 ## Decisions so far
 
 <!-- one line per closed ticket -->
+- [Scheme sweep on the sup16 WAM](issues/01-scheme-sweep-on-the-sup16-wam.md) — the Scheme isn't the gap: all 15 points crash 98–100 % on `dev`; keep the default Scheme (replan every Tick; cfg_action=2 best but within noise); [results](prototypes/01-scheme-sweep/RESULTS.md)
 - [Research: a pretrained frozen Encoder](issues/07-research-a-pretrained-frozen-encoder.md) — one `dino` Encoder kind, screened with DINOv3 ViT-S/16 and DINOv2 ViT-S/14 reg4: patch tokens at 16 × 16, 2 × 2 fold to 8 × 8, PCA to 32 channels with half the basis from within-episode differences (the car). Small-object fit untested; [findings](research/pretrained-encoder.md)
 
 ## Not yet specified
