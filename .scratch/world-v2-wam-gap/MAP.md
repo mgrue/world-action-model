@@ -41,6 +41,7 @@ Side-track of [World v2 models](../world-v2-models/MAP.md), charted with the use
 ## Not yet specified
 
 - **DAgger** (Expert-labelled states the WAM itself reaches, added to the data): graduates if the Pose State Token Run also fails the `gate`, because then exact pose plus the recipe can't drive and covariate shift is the prime suspect. It changes Dataset v2 and needs a data loop.
+- **Teacher–student distillation** (privileged training, unprivileged driving, as in "Learning by Cheating", Chen et al. 2019): the Pose State Token WAM as a privileged teacher, then a WAM on Frames only trained to imitate its actions, with the teacher relabelling states the student reaches (DAgger with the teacher as the Expert). Graduates if the Pose State Token Run drives (passes or comes close to the `gate`); pointless if it doesn't. Open when it graduates: whether a student trained on a privileged teacher's actions counts as label-free for promotion (the parent map ruled out pose-label training signals for a promoted Encoder), and how it relates to the DAgger fog.
 - **A WAM on the pretrained Encoder**: only if the readout screen clearly beats the label-free plateau (the bar is set in that ticket).
 - **Combining the winners**: if both the recipe winner and the Pose State Token help, whether the combination passes.
 - **The write-up**: `RESULTS.md` and a PLAN.md paragraph; its shape depends on the diagnosis.
