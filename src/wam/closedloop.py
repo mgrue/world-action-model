@@ -3,7 +3,7 @@ sets, metrics, gates, the verdict, sweeps, the robustness report, Run directorie
 
     caffeinate -i uv run python -m wam.closedloop eval <driver> [--sets v2|v1] [--name N] [--episodes 120]
                                        [scheme overrides] [--sweep replan|cfg|samples|steps] [--robustness [COND ...]]
-                                       [--batch 24] [--device mps|cpu] [--json PATH]
+                                       [--batch 24] [--device mps|cuda|cpu] [--json PATH]
     uv run python -m wam.closedloop show  <driver> [--sets v2|v1] [--set gate|dev|robustness] [--k K] [--instruction I]
                                        [--direction D] [--condition C] [--imagine]
     uv run python -m wam.closedloop video <run_dir> --episode K [--point P] [--out DIR] [--hires]
@@ -470,7 +470,9 @@ def make_driver(target: str, scheme: Scheme, *, device: str | None = None, root:
 def default_device() -> str:
     import torch
 
-    return "mps" if torch.backends.mps.is_available() else "cpu"
+    from .compressor import best_device
+
+    return best_device()
 
 
 # -- Run directory (SPEC §9) ----------------------------------------------------------------
@@ -1101,7 +1103,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     g.add_argument("--robustness", nargs="*", metavar="COND",
                    help=f"conditions (none: all of v2 {list(V2_CONDITIONS)} / v1 {list(CONDITIONS)})")
     ev.add_argument("--batch", type=int, default=24)
-    ev.add_argument("--device", choices=["mps", "cpu"])
+    ev.add_argument("--device", choices=["mps", "cuda", "cpu"])
     ev.add_argument("--json", type=Path, metavar="PATH")
     ev.add_argument("--data", default=DEFAULT_DATA, help=hide)  # pooled Fork references, --sets v1 only
     ev.add_argument("--root", type=Path, default=CHECKPOINTS, help=hide)
@@ -1119,7 +1121,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sh.add_argument("--condition", choices=sorted(set(CONDITIONS) | set(conditions("v2"))), default="none")
     sh.add_argument("--imagine", action="store_true")
     sh.add_argument("--speed", type=float, default=1.0)
-    sh.add_argument("--device", choices=["mps", "cpu"])
+    sh.add_argument("--device", choices=["mps", "cuda", "cpu"])
     sh.add_argument("--root", type=Path, default=CHECKPOINTS, help=hide)
     _scheme_args(sh)
 

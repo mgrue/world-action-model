@@ -367,7 +367,7 @@ def _target_data(policy: Policy, override: str | None) -> Path:
 
 
 def _device(a) -> str | None:
-    return "cpu" if a.cpu else None
+    return "cpu" if a.cpu else getattr(a, "device", None)
 
 
 def cmd_train(a) -> int:
@@ -386,6 +386,8 @@ def cmd_train(a) -> int:
             return 2
         cfg: dict = {"name": a.name, "steps": T.QUICK_STEPS if a.quick else a.steps, "seed": a.seed,
                      "data": a.data, "encoder": a.encoder, "model": model}
+        if a.latent_cache:
+            cfg["latent_cache"] = True
         if a.batch is not None:
             cfg["batch"] = a.batch
         if a.eval_windows is not None:
@@ -469,6 +471,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     tr.add_argument("--encoder", default=DEFAULT_RECIPE["encoder"], help="frozen Encoder Checkpoint name")
     tr.add_argument("--set", action="append", metavar="KEY=VALUE", help="a ModelConfig switch, e.g. video_stream=false")
     tr.add_argument("--cpu", action="store_true")
+    tr.add_argument("--device", choices=["mps", "cuda", "cpu"], help="default: cuda, else mps, else cpu")
+    tr.add_argument("--latent-cache", action="store_true",
+                    help="read the train split's Latents from the Latent cache (built first if missing); "
+                         "same weights, faster")
     tr.add_argument("--resume", type=Path, metavar="RUN")
     tr.add_argument("--runs", type=Path, default=RUNS_DIR, help=hide)
     tr.add_argument("--root", type=Path, default=CHECKPOINTS, help=hide)

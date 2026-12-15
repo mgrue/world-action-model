@@ -476,7 +476,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--parity-episodes", type=int, help="replay only the first N val episodes")
     ap.add_argument("--readout-n-train", type=int, help=argparse.SUPPRESS)
     ap.add_argument("--workers", type=int)
-    ap.add_argument("--device", choices=("mps", "cpu"))
+    ap.add_argument("--device", choices=("mps", "cuda", "cpu"))
     ap.add_argument("--runs", type=Path, default=Path("runs/certify"))
     ap.add_argument("--root", type=Path, default=CHECKPOINTS, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)

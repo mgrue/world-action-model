@@ -53,6 +53,8 @@ def _now() -> str:
 def _sync(device: torch.device) -> None:
     if device.type == "mps":
         torch.mps.synchronize()
+    elif device.type == "cuda":
+        torch.cuda.synchronize(device)
 
 
 class _Tee(io.TextIOBase):

@@ -29,3 +29,23 @@ How do we make training fast enough that the remaining tickets (the full-length 
 - Existing tests pass; certify PASS on MPS.
 - If a CUDA machine is rented: certify on it (with the decided tolerance) and one Screen timed there.
 - GPU time used.
+
+## Comments
+
+### Progress (2026-12-15)
+
+**Measured first** ([`timing.py`](../prototypes/10-parallel-rendering/timing.py)), per step at batch 32 on MPS: baseline render 103 ms, encode 120 ms, model step 285 ms; bigger network 72 / 126 / 687 ms. MPS runs asynchronously, so the CPU already renders the next batch while the GPU works: **parallel rendering would gain almost nothing on the Mac**. The frozen Encoder is the real extra cost. Agreed with the user: **a Latent cache in place of parallel rendering** (float32, one cache at a time on the Mac: 24 GB free).
+
+**Built:**
+- `src/wam/latents.py`: the Latent cache (`python -m wam.latents build|list|remove`). Every train Frame (ticks −6 … length) encoded once, `data/<dataset>/cache/latents_train_<Encoder card sha256[:16]>.npy` + `.json` (Encoder, card hash, manifest hash, shape). Every open spot-checks 64 Frames against a fresh render + encode (tolerance 1e-4: float noise ≤ 1e-5, another Encoder ≈ 1).
+- `wam.policy train --latent-cache` (config key `latent_cache`; builds the cache if missing; resume keeps it). `to_batch` takes cached Latents.
+- `cuda` device: `compressor.best_device` (cuda, else mps, else cpu), `--device` choices in `wam.policy train`, `wam.closedloop eval|show`, `wam.certify`; `runs._sync` synchronises CUDA.
+- `tests/test_wam_latents.py` (9 tests); `CONTEXT.md` gains **Latent cache**.
+
+**Checks:**
+- sup16 cache: 1,473,600 Frames, 5.6 GiB, built in 10.7 min (7 render workers + MPS).
+- Exactness: on MPS the Encoder is bit-exact for any batch of ≥ 8 Frames (training encodes ≥ 96; the build pads its last call to 64), so **cached batches are bit-identical** to rendered + encoded ones (all fields, real training batches). On CPU they match within ≈ 1e-5. MPS training itself isn't bit-reproducible: two uncached runs at the same seed differ by max |Δw| 2.4e-7 after 300 steps, exactly like cached vs uncached; losses agree to 6 decimals.
+- Speed ([`check.py`](../prototypes/10-parallel-rendering/check.py), `runs/latents-check/`): baseline **79 → 114 Windows/s (+44 %)**, bigger network **39–40 → 45 Windows/s (+15 %)**; 32k steps of the bigger network ≈ 6.3 h instead of 7.4.
+- Full test suite: 307 passed. **Certify PASS** 10/10 (`runs/certify/20261215-2153-certificate`), v1 closed loop exact.
+- **CUDA is untested** (no CUDA machine). The first rented session runs the test suite and certify there before any real Run, builds its own Latent cache (the spot check refuses one built on MPS if it isn't within tolerance), and times one Screen.
+- GPU time so far ≈ 1.0 h (cache build 0.2, checks and timing 0.3, certify 0.5).

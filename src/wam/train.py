@@ -24,6 +24,7 @@ import torch
 import torch.nn as nn
 
 from toycar.dataset import open_dataset
+from toycar.observe import OBS_OFFSETS
 
 from . import compressor as C
 from . import encoder as Enc
@@ -127,10 +128,14 @@ def to_batch(raw: dict, enc, cfg: ModelConfig, dev: torch.device) -> dict:
     """Encode the 3 + K Frames of each Window in one Encoder call; Latents are cloned out of inference mode
     (SPEC §16.9). obs (B, 3, C, 8, 8), fut (B, K, C, 8, 8) | None, speed (B,), instr (B,), actions (B, H, 2).
     With `pose_token`, `speed` is the conditioning input (B, 1 + POSE_DIM) = Speed reading ‖ pose features."""
-    obs = torch.from_numpy(np.ascontiguousarray(raw["obs_frames"]))
-    fut = torch.from_numpy(np.ascontiguousarray(raw["future_frames"]))
-    n_obs = obs.shape[1]
-    z = enc.encode(torch.cat([obs, fut], 1))
+    if "latents" in raw:  # from the Latent cache (`latents.LatentCache.batch`): already encoded
+        n_obs = len(OBS_OFFSETS)
+        z = torch.from_numpy(np.ascontiguousarray(raw["latents"])).to(dev)
+    else:
+        obs = torch.from_numpy(np.ascontiguousarray(raw["obs_frames"]))
+        fut = torch.from_numpy(np.ascontiguousarray(raw["future_frames"]))
+        n_obs = obs.shape[1]
+        z = enc.encode(torch.cat([obs, fut], 1))
     speed = torch.as_tensor(raw["speed_reading"], dtype=torch.float32, device=dev)
     if cfg.pose_token:
         speed = torch.cat([speed[:, None], torch.as_tensor(raw["pose"], dtype=torch.float32, device=dev)], 1)
@@ -286,6 +291,18 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
     sampler = WindowSampler(ds.split("train"), seed=seed, stream=1, horizon=mcfg.horizon,
                             future_frames=mcfg.future_frames)
     windows = sampler.windows
+    lat = None
+    if cfg.get("latent_cache"):
+        from . import latents as L
+
+        try:
+            lat = L.open_cache(sampler.es, cfg["data"], cfg["encoder"], enc, root=root)
+        except FileNotFoundError as exc:
+            print(f"{exc}: building it now", flush=True)
+            L.build(cfg["data"], cfg["encoder"], split="train", device=dev, root=root)
+            lat = L.open_cache(sampler.es, cfg["data"], cfg["encoder"], enc, root=root)
+        print(f"reading train Latents from {_rel(lat.path)} (built on {lat.meta.get('device')}; spot check "
+              + ("exact" if lat.spot_max == 0 else f"within {lat.spot_max:.2g}") + ")", flush=True)
     gen = torch.Generator().manual_seed(seed)
     val = ValSet(ds, mcfg, enc, int(cfg["val_windows"]), dev, int(cfg["val_seed"]))
     ev = _Eval(ds, mcfg, E.sizes(cfg["eval_windows"]))
@@ -338,7 +355,8 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
     w_int = 0
     model.train()
     for step in range(start + 1, steps + 1):
-        raw = render_batch(windows, sampler.indices(B), mcfg.pose_token)
+        idx = sampler.indices(B)
+        raw = render_batch(windows, idx, mcfg.pose_token) if lat is None else lat.batch(windows, idx, mcfg.pose_token)
         batch = to_batch(raw, enc, mcfg, dev)
         d = flow.draw(mcfg, B, gen).to(dev)
         loss, parts = flow.loss(model, mcfg, batch, d)

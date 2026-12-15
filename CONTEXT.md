@@ -268,6 +268,10 @@ _Avoid_: model driver, policy (when meaning the Driver)
 A diagnostic Token that hands a world v2 WAM the car's exact Track-relative pose: lateral offset, relative heading (cos, sin) and speed, from the simulator. Privileged, so a Policy trained with it runs as a privileged Driver and is never promoted. It asks whether the WAM recipe drives when the pose doesn't have to be read from Latents. Not the legacy v1 State Token, which held the absolute pose.
 _Avoid_: State Token (that is v1's absolute pose), pose input
 
+**Latent cache**:
+Every train Frame of a Dataset v2 split, encoded once by one frozen Encoder and stored next to the Dataset (`cache/latents_train_<Encoder card hash>.npy`), so WAM training reads Latents instead of rendering and encoding Frames at every step (`wam.policy train --latent-cache`). Tied to the Encoder and the Dataset by their hashes and spot-checked at every Run start. On MPS training with it is bit-identical to training without; on CPU it matches to float noise. The closed loop never uses it: it renders live.
+_Avoid_: feature cache, embedding cache
+
 **Screen**:
 A short WAM training Run (8k steps instead of 32k) that ranks recipe variants against a baseline trained the same way, judged on the closed-loop `dev` set. A Screen's winner earns a full-length Run.
 _Avoid_: pilot, smoke run (that checks only that training runs)

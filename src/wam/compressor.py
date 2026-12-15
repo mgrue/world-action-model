@@ -166,7 +166,14 @@ def n_params(model: nn.Module) -> int:
 def pick_device(device: str | torch.device | None = None) -> torch.device:
     if device is not None:
         return torch.device(device)
-    return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    return torch.device(best_device())
+
+
+def best_device() -> str:
+    """cuda if there is one, else mps, else cpu."""
+    if torch.cuda.is_available():
+        return "cuda"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
 
 
 def to_x(frames: Tensor) -> Tensor:
