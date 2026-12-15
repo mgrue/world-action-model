@@ -17,5 +17,5 @@ HITL: the reading is agreed with the user. Budget ≈ 6 GPU-hours.
 - The Screen row next to the four recipe Screens, and the full Run's §9 offline gates and `gate` verdict next to the `sup16` baseline (98.3 % crashes, median 8.5 s, steer vs lateral −0.15).
 - A reading:
   - **passes or comes close:** the recipe can drive from an exact pose, and the gap is reading the pose from Latents precisely or quickly enough;
-  - **fails like the baseline:** the recipe (or the data, so the DAgger fog graduates) is the cause, whatever the input.
+  - **fails like the baseline:** the recipe or the data is the cause, whatever the input; [DAgger on sup16](09-dagger-on-sup16.md), next, tests the data.
 - GPU time used.
