@@ -35,6 +35,7 @@ Side-track of [World v2 models](../world-v2-models/MAP.md), charted with the use
 ## Decisions so far
 
 <!-- one line per closed ticket -->
+- [Research: a pretrained frozen Encoder](issues/07-research-a-pretrained-frozen-encoder.md) — one `dino` Encoder kind, screened with DINOv3 ViT-S/16 and DINOv2 ViT-S/14 reg4: patch tokens at 16 × 16, 2 × 2 fold to 8 × 8, PCA to 32 channels with half the basis from within-episode differences (the car). Small-object fit untested; [findings](research/pretrained-encoder.md)
 
 ## Not yet specified
 
