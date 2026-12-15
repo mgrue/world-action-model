@@ -2,7 +2,7 @@
 
 Labels: wayfinder:prototype
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 01-scheme-sweep-on-the-sup16-wam.md
 Parent: ../MAP.md
 
