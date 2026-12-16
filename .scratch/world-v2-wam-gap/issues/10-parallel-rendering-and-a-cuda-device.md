@@ -1,7 +1,7 @@
 # Parallel rendering and a CUDA device
 
 Labels: wayfinder:task
-Status: open
+Status: closed
 Assignee: mgrue
 Blocked by:
 Parent: ../MAP.md
@@ -62,3 +62,15 @@ Machine: Vast.ai, 1× RTX 4090 (driver 610, CUDA 13.2), 12 cores, 31 GB RAM, 32 
 - **Timing** (`timing.py --device cuda`, batch 32): model step baseline 25 ms (Mac 285), bigger network 65 ms (Mac 687); render 125 ms on this CPU. Model step alone: baseline ≈ 1,270 Windows/s, bigger network ≈ 495 W/s (Mac with cache: 114 / 45). Without the cache rendering caps the bigger network at ≈ 256 W/s. Encoder batch-invariant (exact) on CUDA.
 - **Latent cache** built on CUDA in 2.4 min (11 render workers). Against the Mac's cache on 4,096 random Frames: max |Δ| 8.6e-6, mean 3.2e-7.
 - Rented time so far ≈ 0.75 h (≈ $0.30).
+
+### Resolution (2026-12-16)
+
+**Training is now fast enough on both machines, with a Latent cache instead of parallel rendering.** On MPS the GPU already hides rendering (measured); the frozen Encoder was the extra cost, so every train Frame's Latent is encoded once (`python -m wam.latents build`, `wam.policy train --latent-cache`). Mac: baseline 79 → 114 Windows/s, bigger network 39 → 45. Rented RTX 4090 (`--device cuda`): bigger network ≈ 440 Windows/s in a real Run, about 10× the Mac; there the cache matters more, since this CPU's rendering alone would cap it near 256.
+
+**Decided with the user:**
+- Rented GPU time gets its **own money budget of $20**, separate from the 40 GPU-hours on the M1 Pro.
+- The machine: any verified Vast.ai single RTX 4090 in Europe with Max CUDA ≥ 13.0 (the locked torch is built for CUDA 13), ≥ 32 GB RAM, reliability ≥ 98 %, a fast download, disk ≥ 32 GB (40 is comfortable). Template "NVIDIA CUDA" (`vastai/base-image`); `uv sync --locked` brings Python and torch. A Vast-only SSH key, no secrets on the machine, code sent as a git bundle of `master`.
+
+**Certify tolerance on CUDA (point 2):** no tolerance added. Certify stays a Mac certificate: its exact checks (verify's re-drawn specs, v1's numbers) can't hold across platforms, and on CUDA they fail only there (8 / 10 pass, parity 180,000 identical). Instead: **TF32 off** (full float32 on CUDA, within 1e-5 of the Mac), **train on CUDA, evaluate closed loops on the Mac**, and the CUDA Latent cache matches the Mac's within 8.6e-6.
+
+GPU time: ≈ 1.0 h on the M1 Pro; rented ≈ 0.75 h (≈ $0.30) for setup, tests, certify, timing and the cache.
