@@ -55,3 +55,20 @@ Budget estimate: rented ≈ 1 h per round incl. setup (≈ $1.50 for 3 rounds, o
   - **the correction reflex rises and crashes fall:** missing recovery data was a main cause. DAgger on `vae-v2` and RL fine-tuning come next.
   - **little change:** the recipe can't use the recovery labels. Compare with the Pose State Token Run's reading.
 - GPU time used.
+
+## Progress (2026-12-16): three rounds done, `gate` pending
+
+`dev` closed loop, 60 episodes each, `points.py` and `03-recipe-screens/bootstrap.py` (paired by spec seed); results in [prototypes/09-dagger/RESULTS.md](../prototypes/09-dagger/RESULTS.md).
+
+| `dev` | crashes | median crash Tick | Pace | followed | wrong passages | dist mean / p95 | steer~lateral |
+|---|---|---|---|---|---|---|---|
+| round 0 (64k) | 81.7 % | 213 | 0.316 | – | – | – | −0.13 |
+| round 1 | 31.7 % | 900 | 0.681 | 71.7 % | 34 | 0.28 / 0.71 m | −0.25 |
+| round 2 | 13.3 % | 900 | 0.642 | 60.0 % | 33 | 0.23 / 0.60 m | −0.08 |
+| round 3 | 16.7 % | 900 | 0.671 | 63.3 % | 39 | 0.20 / 0.53 m | −0.13 |
+
+- Δ crash Tick, paired: round 1 vs 0 +370 [+283, +457]; round 2 vs 1 +125 [+63, +194]; round 3 vs 2 −31 [−77, +7]. Crashes plateau after round 2; the car keeps getting closer to the line.
+- Rollout crash rates on fresh `train` episodes: 81.7 % (round 1, by round 0), 41.2 % (round 2), 24.6 % (round 3).
+- Instruction following does not move: on `outer`/`inner` the car takes the wrong side of the island in about half the Fork passages; `any` has none. It is now the largest gap to the gate, with Pace.
+- Stopping rule after round 2: both crashes and steer~lateral moved, so round 3 ran.
+- Time: rented $2.81 of $20 in all (rounds 0.55 + 0.37 + 0.48 incl. a failed start); Mac ≈ 3.6 h of `dev` (1.1 + 1.3 + 1.2).
