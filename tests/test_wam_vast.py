@@ -35,3 +35,20 @@ def test_query_has_the_criteria():
     for k in ("gpu_name=RTX_4090", "num_gpus=1", "verified=True", "reliability>=0.98", "cuda_vers>=13.0",
               "cpu_ram>=32", "inet_down>=500", f"disk_space>={V.DISK_GB}", "geolocation in [SE,"):
         assert k in V.QUERY
+
+
+def test_slow_host_tries_the_next_offer(ledger, monkeypatch):
+    monkeypatch.setattr(V, "offers", lambda q=V.QUERY: [{"id": i, "dph_total": 0.4} for i in (1, 2, 3, 4)])
+    tried = []
+
+    def fake(off, *a, **k):
+        tried.append(off["id"])
+        if off["id"] < 3:
+            raise V._Slow("slow")
+        return 0
+
+    monkeypatch.setattr(V, "_run_on", fake)
+    assert V.run("job", "true", [], [], max_hours=1) == 0 and tried == [1, 2, 3]
+    tried.clear()
+    monkeypatch.setattr(V, "_run_on", lambda off, *a, **k: (tried.append(off["id"]), (_ for _ in ()).throw(V._Slow("s"))))
+    assert V.run("job", "true", [], [], max_hours=1) == 1 and tried == [1, 2, 3]  # gives up after TRIES

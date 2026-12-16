@@ -43,6 +43,9 @@ QUERY = ("gpu_name=RTX_4090 num_gpus=1 verified=True rentable=True rented=False 
          f"geolocation in [{EUROPE}]")
 REMOTE = "/workspace/world-action-model"
 POLL_S = 60
+PROBE_BYTES = 8_000_000
+MIN_UPLOAD_MBS = 1.0  # MB/s from this Mac; slower hosts are destroyed and the next offer tried
+TRIES = 3
 
 
 # -- the Vast CLI -----------------------------------------------------------------------------------
@@ -124,15 +127,40 @@ def _wait_running(iid: int, timeout_s: float = 1200) -> Machine:
 
 
 # -- one job ------------------------------------------------------------------------------------------
+class _Slow(Exception):
+    pass
+
+
+def _upload_speed(m: Machine) -> float:
+    """MB/s of an 8 MB rsync from this Mac to the machine (incompressible bytes)."""
+    probe = REPO / "runs" / "vast-probe.bin"
+    probe.parent.mkdir(exist_ok=True)
+    probe.write_bytes(os.urandom(PROBE_BYTES))
+    t0 = time.time()
+    m.rsync(str(probe), m.remote("/tmp/vast-probe.bin"))
+    return PROBE_BYTES / 1e6 / max(time.time() - t0, 1e-3)
+
+
 def run(name: str, command: str, uploads: list[str], fetch: list[str], *, max_hours: float,
         budget: float = BUDGET_USD, keep: bool = False) -> int:
+    """Rent the cheapest offer that meets the criteria and uploads fast enough (up to TRIES offers), run."""
     for u in uploads:
         if not (REPO / u).exists():
             raise FileNotFoundError(u)
     cands = offers()
     if not cands:
         raise RuntimeError("no offer meets the criteria right now; try again later")
-    off = cands[0]
+    for off in cands[:TRIES]:
+        try:
+            return _run_on(off, name, command, uploads, fetch, max_hours=max_hours, budget=budget, keep=keep)
+        except _Slow as exc:
+            print(f"[{name}] {exc}; trying the next offer", flush=True)
+    print(f"[{name}] no fast enough offer among the cheapest {TRIES}", flush=True)
+    return 1
+
+
+def _run_on(off: dict, name: str, command: str, uploads: list[str], fetch: list[str], *, max_hours: float,
+            budget: float, keep: bool) -> int:
     dph = float(off["dph_total"])
     worst = max_hours * dph
     if spent() + worst > budget:
@@ -146,19 +174,25 @@ def run(name: str, command: str, uploads: list[str], fetch: list[str], *, max_ho
     iid = int(res["new_contract"])
     t_start = time.time()
     entry = {"name": name, "instance": iid, "offer": off["id"], "dph": dph, "start": _now()}
-    ok_fetch, rc = False, None
+    ok_fetch, rc, slow = False, None, None
     try:
         m = _wait_running(iid)
-        print(f"[{name}] instance {iid} up at {m.host}:{m.port} after {(time.time() - t_start) / 60:.1f} min", flush=True)
-        _setup(m, uploads)
-        rc = _job(m, name, command, max_hours, t_start)
-        ok_fetch = _fetch(m, name, fetch if rc == 0 else [])
+        mbs = _upload_speed(m)
+        print(f"[{name}] instance {iid} up at {m.host}:{m.port} after {(time.time() - t_start) / 60:.1f} min; "
+              f"upload {mbs:.1f} MB/s", flush=True)
+        if mbs < MIN_UPLOAD_MBS:
+            slow = f"upload to instance {iid} only {mbs:.2f} MB/s (< {MIN_UPLOAD_MBS})"
+            entry["slow_upload_mbs"] = round(mbs, 2)
+        else:
+            _setup(m, uploads)
+            rc = _job(m, name, command, max_hours, t_start)
+            ok_fetch = _fetch(m, name, fetch if rc == 0 else [])
     except Exception as exc:  # noqa: BLE001: log, then decide about the instance below
         print(f"[{name}] ERROR: {exc}", flush=True)
     finally:
         hours = (time.time() - t_start) / 3600
         fetched_all = ok_fetch and (rc != 0 or all(glob.glob(str(REPO / f)) for f in fetch))
-        if keep or (rc == 0 and not fetched_all):
+        if (keep and slow is None) or (rc == 0 and not fetched_all):
             print(f"[{name}] !!! instance {iid} LEFT RUNNING (${dph:.3f}/h): "
                   + ("--keep" if keep else "results not all fetched") + f". Destroy it with `vastai destroy instance {iid} -y`"
                   " once the results are safe.", flush=True)
@@ -170,6 +204,8 @@ def run(name: str, command: str, uploads: list[str], fetch: list[str], *, max_ho
                   f"spent ${spent() + hours * dph:.2f} of ${budget:.0f}", flush=True)
         entry.update({"exit": rc, "fetched": ok_fetch})
         _record(entry)
+    if slow:
+        raise _Slow(slow)
     return 0 if rc == 0 and ok_fetch else 1
 
 
