@@ -44,6 +44,7 @@ QUERY = ("gpu_name=RTX_4090 num_gpus=1 verified=True rentable=True rented=False 
 REMOTE = "/workspace/world-action-model"
 POLL_S = 60
 PROBE_BYTES = 8_000_000
+PROBE_TIMEOUT_S = 90
 MIN_UPLOAD_MBS = 1.0  # MB/s from this Mac; slower hosts are destroyed and the next offer tried
 TRIES = 3
 
@@ -60,10 +61,15 @@ def _cli() -> list[str]:
 def vast(*args: str, raw: bool = True):
     """Run `vastai args… [--raw]`; JSON output parsed when raw."""
     cmd = [*_cli(), *args, *(["--raw"] if raw else [])]
-    out = subprocess.run(cmd, capture_output=True, text=True)
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     if out.returncode:
         raise RuntimeError(f"`vastai {' '.join(args)}` failed: {out.stderr.strip() or out.stdout.strip()}")
-    return json.loads(out.stdout) if raw else out.stdout
+    if not raw:
+        return out.stdout
+    try:
+        return json.loads(out.stdout)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"`vastai {' '.join(args)}` answered: {(out.stdout or out.stderr).strip()[:300]}") from None
 
 
 def offers(query: str = QUERY) -> list[dict]:
@@ -102,9 +108,9 @@ class Machine:
         return subprocess.run(["ssh", *self.opts, f"root@{self.host}", cmd], capture_output=capture, text=True,
                               check=check)
 
-    def rsync(self, src: str, dst: str) -> None:
+    def rsync(self, src: str, dst: str, timeout: float | None = None) -> None:
         e = "ssh " + " ".join(shlex.quote(o) for o in self.opts)
-        subprocess.run(["rsync", "-a", "-e", e, src, dst], check=True)
+        subprocess.run(["rsync", "-a", "-e", e, src, dst], check=True, timeout=timeout)
 
     def remote(self, path: str) -> str:
         return f"root@{self.host}:{path}"
@@ -141,7 +147,10 @@ def _upload_speed(m: Machine) -> float:
     probe.parent.mkdir(exist_ok=True)
     probe.write_bytes(os.urandom(PROBE_BYTES))
     t0 = time.time()
-    m.rsync(str(probe), m.remote("/tmp/vast-probe.bin"))
+    try:
+        m.rsync(str(probe), m.remote("/tmp/vast-probe.bin"), timeout=PROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return PROBE_BYTES / 1e6 / PROBE_TIMEOUT_S / 10  # far below MIN_UPLOAD_MBS
     return PROBE_BYTES / 1e6 / max(time.time() - t0, 1e-3)
 
 
@@ -154,13 +163,32 @@ def run(name: str, command: str, uploads: list[str], fetch: list[str], *, max_ho
     cands = offers()
     if not cands:
         raise RuntimeError("no offer meets the criteria right now; try again later")
-    for off in cands[:TRIES]:
-        try:
-            return _run_on(off, name, command, uploads, fetch, max_hours=max_hours, budget=budget, keep=keep)
-        except _Slow as exc:
-            print(f"[{name}] {exc}; trying the next offer", flush=True)
-    print(f"[{name}] no fast enough offer among the cheapest {TRIES}", flush=True)
-    return 1
+    try:
+        for off in cands[:TRIES]:
+            try:
+                return _run_on(off, name, command, uploads, fetch, max_hours=max_hours, budget=budget, keep=keep)
+            except _Slow as exc:
+                print(f"[{name}] {exc}; trying the next offer", flush=True)
+        print(f"[{name}] no fast enough offer among the cheapest {TRIES}", flush=True)
+        return 1
+    finally:
+        if not keep:
+            _sweep(name)
+
+
+def _sweep(name: str) -> None:
+    """Destroy any instance still labelled for this job (e.g. rented by a create call whose answer was lost),
+    unless the ledger says it was left running on purpose (results not fetched)."""
+    kept = {e["instance"] for e in ledger() if e.get("left_running")}
+    try:
+        insts = vast("show", "instances")
+    except RuntimeError as exc:
+        print(f"[{name}] !!! could not list instances to sweep ({exc}); check `vastai show instances`", flush=True)
+        return
+    for inst in insts:
+        if inst.get("label") == f"wam-{name}" and inst["id"] not in kept:
+            vast("destroy", "instance", str(inst["id"]), "-y", raw=False)
+            print(f"[{name}] swept leftover instance {inst['id']}", flush=True)
 
 
 def _run_on(off: dict, name: str, command: str, uploads: list[str], fetch: list[str], *, max_hours: float,
@@ -173,9 +201,12 @@ def _run_on(off: dict, name: str, command: str, uploads: list[str], fetch: list[
     print(f"[{name}] offer {off['id']}: ${dph:.3f}/h, {off.get('geolocation')}, {off.get('cpu_cores_effective', 0):.0f} "
           f"cores, {off.get('cpu_ram', 0) / 1000:.0f} GB, reliability {off.get('reliability', 0):.3f}; "
           f"spent so far ${spent():.2f} of ${budget:.0f}", flush=True)
-    res = vast("create", "instance", str(off["id"]), "--image", IMAGE, "--disk", str(DISK_GB), "--ssh", "--direct",
-               "--label", f"wam-{name}", "--cancel-unavail")
-    iid = int(res["new_contract"])
+    try:
+        res = vast("create", "instance", str(off["id"]), "--image", IMAGE, "--disk", str(DISK_GB), "--ssh", "--direct",
+                   "--label", f"wam-{name}", "--cancel-unavail")
+        iid = int(res["new_contract"])
+    except (RuntimeError, KeyError, TypeError, ValueError) as exc:
+        raise _Slow(f"offer {off['id']} could not be rented ({exc})") from None
     t_start = time.time()
     entry = {"name": name, "instance": iid, "offer": off["id"], "machine": off.get("machine_id"), "dph": dph,
              "start": _now()}
