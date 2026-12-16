@@ -55,6 +55,22 @@ def test_slow_host_tries_the_next_offer(ledger, monkeypatch):
     assert V.run("job", "true", [], [], max_hours=1) == 1 and tried == [1, 2, 3]  # gives up after TRIES
 
 
+def test_offers_taken_meanwhile_dont_count_as_tries(ledger, monkeypatch):
+    monkeypatch.setattr(V, "offers", lambda q=V.QUERY: [{"id": i, "dph_total": 0.4} for i in range(1, 20)])
+    monkeypatch.setattr(V, "_sweep", lambda name: None)
+    tried = []
+
+    def fake(off, *a, **k):
+        tried.append(off["id"])
+        raise (V._Gone if off["id"] % 2 else V._Slow)("x")
+
+    monkeypatch.setattr(V, "_run_on", fake)
+    assert V.run("job", "true", [], [], max_hours=1) == 1 and tried == [1, 2, 3, 4, 5, 6]  # 3 slow hosts rented
+    tried.clear()
+    monkeypatch.setattr(V, "_run_on", lambda off, *a, **k: (tried.append(off["id"]), (_ for _ in ()).throw(V._Gone("g"))))
+    assert V.run("job", "true", [], [], max_hours=1) == 1 and len(tried) == V.MAX_OFFERS
+
+
 def test_usable_cpus_reads_the_cgroup_quota(tmp_path):
     from wam.runs import usable_cpus
 

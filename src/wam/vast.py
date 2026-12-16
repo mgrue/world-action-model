@@ -46,7 +46,8 @@ POLL_S = 60
 PROBE_BYTES = 8_000_000
 PROBE_TIMEOUT_S = 90
 MIN_UPLOAD_MBS = 1.0  # MB/s from this Mac; slower hosts are destroyed and the next offer tried
-TRIES = 3
+TRIES = 3  # hosts actually rented and found slow or broken
+MAX_OFFERS = 12  # offers looked at, counting ones taken before we could rent them
 
 
 # -- the Vast CLI -----------------------------------------------------------------------------------
@@ -141,6 +142,10 @@ class _Slow(Exception):
     pass
 
 
+class _Gone(_Slow):
+    """The offer was taken before we could rent it: nothing was rented, so it doesn't count as a try."""
+
+
 def _upload_speed(m: Machine) -> float:
     """MB/s of an 8 MB rsync from this Mac to the machine (incompressible bytes)."""
     probe = REPO / "runs" / "vast-probe.bin"
@@ -163,13 +168,19 @@ def run(name: str, command: str, uploads: list[str], fetch: list[str], *, max_ho
     cands = offers()
     if not cands:
         raise RuntimeError("no offer meets the criteria right now; try again later")
+    tries = 0
     try:
-        for off in cands[:TRIES]:
+        for off in cands[:MAX_OFFERS]:
             try:
                 return _run_on(off, name, command, uploads, fetch, max_hours=max_hours, budget=budget, keep=keep)
+            except _Gone as exc:
+                print(f"[{name}] {exc}; trying the next offer", flush=True)
             except _Slow as exc:
                 print(f"[{name}] {exc}; trying the next offer", flush=True)
-        print(f"[{name}] no fast enough offer among the cheapest {TRIES}", flush=True)
+                tries += 1
+                if tries >= TRIES:
+                    break
+        print(f"[{name}] no fast enough host after {tries} rented and {MAX_OFFERS} offers at most", flush=True)
         return 1
     finally:
         if not keep:
@@ -206,7 +217,7 @@ def _run_on(off: dict, name: str, command: str, uploads: list[str], fetch: list[
                    "--label", f"wam-{name}", "--cancel-unavail")
         iid = int(res["new_contract"])
     except (RuntimeError, KeyError, TypeError, ValueError) as exc:
-        raise _Slow(f"offer {off['id']} could not be rented ({exc})") from None
+        raise _Gone(f"offer {off['id']} could not be rented ({exc})") from None
     t_start = time.time()
     entry = {"name": name, "instance": iid, "offer": off["id"], "machine": off.get("machine_id"), "dph": dph,
              "start": _now()}
