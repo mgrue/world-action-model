@@ -88,6 +88,17 @@ def test_batch_independence(tiny_root, make):
         assert np.allclose(ra.action_driver, rb.action_driver, atol=1e-5)
         assert np.allclose(ra.x, rb.x, atol=1e-5) and np.allclose(ra.y, rb.y, atol=1e-5)
     assert all(len(r.replans) == r.steps for r in a)  # default execute_k = 1
+
+
+def test_noise_offset_redraws_repeatably(tiny_root):
+    pol = tiny_policy(tiny_root)
+    specs = episode_specs("dev", 6)[:3]
+    a = D.run_episodes(D.PolicyDriver(pol), specs, max_steps=24)
+    b = D.run_episodes(D.PolicyDriver(pol, noise_offset=1), specs, max_steps=24)
+    c = D.run_episodes(D.PolicyDriver(pol, noise_offset=1), specs, max_steps=24)
+    assert same_records(b, c)  # another draw, still repeatable
+    assert not all(ra.action_driver.shape == rb.action_driver.shape and np.allclose(ra.action_driver, rb.action_driver)
+                   for ra, rb in zip(a, b))
     assert all(r.ms_per_replan is not None and np.isfinite(r.expert_steer).all() for r in a)
 
 

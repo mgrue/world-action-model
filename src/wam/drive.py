@@ -287,6 +287,9 @@ class Scheme:
 DEFAULT_SCHEME = Scheme()
 
 
+NOISE_OFFSET_STRIDE = 1_000_000_000  # far past every episode seed, so an offset never lands on another episode's noise
+
+
 def noise_seed(seed: int, sample: int, tick: int, mode: str) -> int:
     """The CPU generator seed of sample `sample` of an episode's replan at `tick` (SPEC §4.2 step 2)."""
     g = seed * 64 + sample
@@ -315,8 +318,9 @@ class PolicyDriver:
     needs_frames = True
 
     def __init__(self, policy, scheme: Scheme = DEFAULT_SCHEME, *, batch: int = 24, name: str | None = None,
-                 keep_candidates: bool = False, imagine: bool = False) -> None:
+                 keep_candidates: bool = False, imagine: bool = False, noise_offset: int = 0) -> None:
         self.policy = policy
+        self.noise_offset = int(noise_offset)  # 0 = the episode's own noise (eval); N ≠ 0: another repeatable draw
         self.legacy = bool(getattr(policy, "legacy", False))
         self.pose = bool(getattr(policy.config, "pose_token", False)) and not self.legacy
         self.privileged = bool(getattr(policy, "privileged", False))
@@ -339,7 +343,7 @@ class PolicyDriver:
 
     def reset(self, specs, envs, states, infos, observers=None) -> None:
         n = len(specs)
-        self.seeds = [int(sp.seed) for sp in specs]
+        self.seeds = [int(sp.seed) + NOISE_OFFSET_STRIDE * self.noise_offset for sp in specs]
         if self.pose:
             if envs is None or infos is None:
                 raise ValueError(f"{self.name}: the Pose State Token needs the privileged envs and Infos in reset")

@@ -195,6 +195,7 @@ caffeinate -i uv run python -m wam.closedloop eval wam-v1 --sweep replan       #
 caffeinate -i uv run python -m wam.closedloop eval wam-v1 --robustness         # 8 Stress conditions, 60 episodes each (≈ 3.5 h)
 caffeinate -i uv run python -m wam.closedloop eval wam-v1 --sets v1            # the Step 9 sets verbatim (v1 reproduction)
 uv run python -m wam.closedloop show wam-v1 --imagine          # watch it live (pygame); Space pause, N next, Esc quit
+uv run python -m wam.closedloop show wam-v1 --k 17 --noise-offset 1   # the same episode with another (repeatable) noise draw
 uv run --group viz python -m wam.closedloop video runs/drive/<run> --episode K [--hires]   # PNG Frames + trajectory.png
 ```
 

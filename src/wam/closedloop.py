@@ -968,7 +968,8 @@ def cmd_show(a) -> int:  # pragma: no cover - interactive
         scheme = _scheme_from(a)
         driver, pol = make_driver(a.driver, scheme, device=a.device or default_device(), root=a.root, batch=1,
                                   **({} if a.driver == "expert" or a.driver.startswith("saboteur:")
-                                     else {"keep_candidates": True, "imagine": a.imagine}))
+                                     else {"keep_candidates": True, "imagine": a.imagine,
+                                           "noise_offset": a.noise_offset}))
     except (ValueError, FileNotFoundError) as exc:
         print(f"cannot load driver {a.driver!r}: {exc}", file=sys.stderr)
         return 2
@@ -1038,7 +1039,7 @@ def cmd_show(a) -> int:  # pragma: no cover - interactive
             for f_i, f in enumerate(obs.frames[0]):
                 screen.blit(pygame.surfarray.make_surface(f.swapaxes(0, 1)), (f_i * 68, VIEW))
             lab = Track.of(spec.track_spec)
-            lines = [f"seed  {spec.seed}  k {k}", f"instr {spec.instruction} {spec.direction}",
+            lines = [f"seed  {spec.seed}  k {k}" + (f"  noise +{a.noise_offset}" if a.noise_offset else ""), f"instr {spec.instruction} {spec.direction}",
                      f"cond  {spec.condition}", f"track {spec.track_spec.name or spec.track_spec.seed}",
                      f"tick  {i.steps}", f"laps  {i.progress_m / lab.length_m:.2f}",
                      f"off   {lab.distance_to_centerline(s.x, s.y):.2f} m", f"v     {s.v:.2f} m/s",
@@ -1120,6 +1121,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     sh.add_argument("--direction", choices=["cw", "ccw"], help="only episodes with this Direction")
     sh.add_argument("--condition", choices=sorted(set(CONDITIONS) | set(conditions("v2"))), default="none")
     sh.add_argument("--imagine", action="store_true")
+    sh.add_argument("--noise-offset", type=int, default=0,
+                    help="0: the episode's own sampling noise, as in eval; N: another repeatable draw of it")
     sh.add_argument("--speed", type=float, default=1.0)
     sh.add_argument("--device", choices=["mps", "cuda", "cpu"])
     sh.add_argument("--root", type=Path, default=CHECKPOINTS, help=hide)
