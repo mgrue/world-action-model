@@ -15,7 +15,8 @@ PREV=(); for ((i = 1; i < N; i++)); do PREV+=(data/dagger-sup16/round-$i); done 
 D=data/step3-v2
 UP=($D/manifest.json $D/train.npz $D/val.npz $D/test.npz $D/train_specs.jsonl $D/val_specs.jsonl $D/test_specs.jsonl
     $ENC $POLICY $PREV)
-CMD="uv run python -m wam.latents build --encoder $ENC --data $D \
+CMD="echo cpus: nproc \$(nproc), os.cpu_count \$(uv run python -c 'import os; print(os.cpu_count())'), usable \$(uv run python -c 'from wam.runs import usable_cpus; print(usable_cpus())'); free -g | head -2; \
+ uv run python -m wam.latents build --encoder $ENC --data $D \
  && uv run python -m wam.dagger collect $POLICY --round $N --episodes 240 --out data/dagger-sup16/round-$N --device cuda \
  && { uv run python -m wam.policy train --name dagger-r$N --init $POLICY --data $D --latent-cache \
       --dagger ${ROUNDS[*]} --dagger-frac 0.25 --steps 16000 --lr 1e-4 --warmup 500 --device cuda; \
