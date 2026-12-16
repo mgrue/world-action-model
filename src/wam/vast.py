@@ -39,7 +39,7 @@ DISK_GB = 40
 EUROPE = ("SE,UA,GB,PL,PT,SI,DE,IT,CH,LT,GR,FI,IS,AT,FR,RO,MD,HU,NO,MK,BG,ES,HR,NL,CZ,EE,LV,BE,DK,AD,AL,BA,BY,CY,"
           "IE,LI,LU,MC,ME,MT,RS,SK,SM,VA,XK")
 QUERY = ("gpu_name=RTX_4090 num_gpus=1 verified=True rentable=True rented=False reliability>=0.98 "
-         f"cuda_vers>=13.0 cpu_ram>=32 inet_down>=500 disk_space>={DISK_GB} direct_port_count>=1 "
+         f"cuda_vers>=13.0 cpu_ram>=32 cpu_cores_effective>=12 inet_down>=500 disk_space>={DISK_GB} direct_port_count>=1 "
          f"geolocation in [{EUROPE}]")
 REMOTE = "/workspace/world-action-model"
 POLL_S = 60
