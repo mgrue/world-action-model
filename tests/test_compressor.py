@@ -42,6 +42,12 @@ def test_toycar_has_no_torch():  # 1
     assert out.stdout.strip().splitlines()[-1] == "False"
 
 
+def test_no_tf32():
+    """CUDA runs in full float32 like MPS and CPU (TF32 moves Latents by up to 6e-3)."""
+    assert not torch.backends.cudnn.allow_tf32
+    assert not torch.backends.cuda.matmul.allow_tf32
+
+
 def test_network_shapes_and_params():  # 2
     vae = C.VAE(TINY)
     mu, logvar = vae.encode(torch.zeros(3, 3, 64, 64))

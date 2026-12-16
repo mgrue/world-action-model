@@ -169,6 +169,13 @@ def pick_device(device: str | torch.device | None = None) -> torch.device:
     return torch.device(best_device())
 
 
+# Full float32 on CUDA too: cuDNN convolutions default to TF32 (10-bit mantissa), which moves the
+# Encoder's Latents by up to 6e-3 against CPU and MPS (9.5e-6 without it), so a Latent cache or a run made
+# on a CUDA machine would not match one made on the Mac. Matmuls already default to full float32.
+torch.backends.cudnn.allow_tf32 = False
+torch.backends.cuda.matmul.allow_tf32 = False
+
+
 def best_device() -> str:
     """cuda if there is one, else mps, else cpu."""
     if torch.cuda.is_available():

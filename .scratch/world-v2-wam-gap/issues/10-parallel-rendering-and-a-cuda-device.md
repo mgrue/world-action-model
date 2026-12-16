@@ -49,3 +49,16 @@ How do we make training fast enough that the remaining tickets (the full-length 
 - Full test suite: 307 passed. **Certify PASS** 10/10 (`runs/certify/20261215-2153-certificate`), v1 closed loop exact.
 - **CUDA is untested** (no CUDA machine). The first rented session runs the test suite and certify there before any real Run, builds its own Latent cache (the spot check refuses one built on MPS if it isn't within tolerance), and times one Screen.
 - GPU time so far ≈ 1.0 h (cache build 0.2, checks and timing 0.3, certify 0.5).
+
+### Progress (2026-12-16): first rented CUDA session
+
+Machine: Vast.ai, 1× RTX 4090 (driver 610, CUDA 13.2), 12 cores, 31 GB RAM, 32 GB disk, Ubuntu 24.04, $0.378/h. Set up from the Mac over SSH: a git bundle of `master` (no backup refs), `data/step3-v1`, `data/step3-v2` without caches, the sup16 Encoder run and the wam-v1 Step 9 run (≈ 350 MB); `uv sync --locked` gives Python 3.14.10, torch 2.15.0+cu132 (96 s, 5.3 GB).
+
+- **Test suite:** 300 passed, 2 failed. `test_golden_look_sets`: Look colours differ in the last float digit (Linux libm vs macOS). `test_render_speed_cached_v2_look`: 7,786 Frames/s on this CPU, below the test's 10,000 floor.
+- **Certify FAIL** on 2 of 10 (`runs/certify/20261216-0857-certificate` on the machine):
+  - verify: every Frame rendered from the recorded specs matches the recording's hashes (all 6,000 episodes are checked first), but **Tracks and Looks drawn from a seed differ in the last float digit** on Linux (298 / 300 Tracks, 296 / 300 Looks). Training renders from the recorded specs, so it is unaffected; closed loops draw their Tracks from seeds, so dev and gate numbers made on Linux are close to, not identical with, the Mac's. **Run closed loops on the Mac.** Data recorded on Linux won't pass verify on the Mac (relevant to DAgger on sup16).
+  - v1: needs bit-exact numbers from the Mac. **TF32** (cuDNN convolutions default to it on CUDA) moved the Encoder by up to 6.0e-3; now off in `wam.compressor` (9.5e-6 without it). After that: vae-v1 carcheck max dev 1.4e-3, wam-v1 offline 4.7e-3, closed loop 34 vs 37 crashes of 120. Not bit-exact across hardware, as expected.
+  - recording, v1_data, expert, saboteurs, parity (180,000 identical), fork_refs, readout 16/16, privilege: PASS.
+- **Timing** (`timing.py --device cuda`, batch 32): model step baseline 25 ms (Mac 285), bigger network 65 ms (Mac 687); render 125 ms on this CPU. Model step alone: baseline ≈ 1,270 Windows/s, bigger network ≈ 495 W/s (Mac with cache: 114 / 45). Without the cache rendering caps the bigger network at ≈ 256 W/s. Encoder batch-invariant (exact) on CUDA.
+- **Latent cache** built on CUDA in 2.4 min (11 render workers). Against the Mac's cache on 4,096 random Frames: max |Δ| 8.6e-6, mean 3.2e-7.
+- Rented time so far ≈ 0.75 h (≈ $0.30).
