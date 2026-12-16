@@ -10,8 +10,8 @@ N=$1; POLICY=$2
 ENC=runs/proto-nose/20261214-1213-sup16
 DEV=.scratch/world-v2-wam-gap/prototypes/03-recipe-screens/dev.py
 LOG=runs/dagger-sup16.log
-ROUNDS=(); for i in $(seq 1 $N); do ROUNDS+=(data/dagger-sup16/round-$i); done
-PREV=(); for i in $(seq 1 $((N-1))); do PREV+=(data/dagger-sup16/round-$i); done
+ROUNDS=(); for ((i = 1; i <= N; i++)); do ROUNDS+=(data/dagger-sup16/round-$i); done
+PREV=(); for ((i = 1; i < N; i++)); do PREV+=(data/dagger-sup16/round-$i); done  # (macOS `seq 1 0` counts down)
 D=data/step3-v2
 UP=($D/manifest.json $D/train.npz $D/val.npz $D/test.npz $D/train_specs.jsonl $D/val_specs.jsonl $D/test_specs.jsonl
     $ENC $POLICY $PREV)
