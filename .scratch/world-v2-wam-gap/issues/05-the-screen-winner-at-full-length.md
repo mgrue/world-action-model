@@ -1,7 +1,7 @@
 # The Screen winner at full length
 
 Labels: wayfinder:prototype
-Status: open
+Status: closed
 Assignee: mgrue
 Blocked by: 03-recipe-screens-on-sup16.md
 Parent: ../MAP.md
@@ -21,3 +21,22 @@ HITL: step count and stopping are decided with the user if the budget is tight. 
 - The loss curve next to the 32k baseline, the §9 offline gates, and the `gate` verdict with the crash modes.
 - A reading: how much of the baseline's gap the recipe closes.
 - GPU time used.
+
+## Comments
+
+### Resolution (2026-12-16)
+
+**No, it doesn't pass the `gate`, but it is by far the best WAM on `sup16` so far, and the longer schedule is what paid.** Both Runs trained on a rented RTX 4090 (47 and 82 min), closed loops on the Mac. [Results](../prototypes/05-winner-full-length/RESULTS.md).
+
+| `gate` (120) | 32k baseline | 32k bigger | **64k bigger** |
+|---|---|---|---|
+| crashes | 98.3 % | 94.2 % | **77.5 %** |
+| success | 1.7 % | 5.8 % | **18.3 %** |
+| median crash Tick | 127 | 156 | **256** |
+| steer~lateral (Expert −0.51) | −0.15 | −0.15 | −0.17 |
+
+Crash Tick, paired: 32k bigger +72 [+25, +121] over the baseline, 64k bigger +148 [+88, +210] over 32k. Offline: steer RMSE 0.405 → 0.338 → 0.269, commit 0.77 → 0.85 → 0.89 (gate 0.90). The loss was still falling at 64k.
+
+**Reading (agreed with the user):** the effort paid off but is nowhere near acceptable. Capacity and steps improve the driving overall; the correction reflex doesn't move, the signature of missing recovery data. Next: [DAgger on sup16](09-dagger-on-sup16.md), starting from this 64k Run (`runs/wam/20261216-1040-full-big-64k`).
+
+GPU time: Mac ≈ 3.2 h (dev and gate for both Runs); rented ≈ 2.0 h, ≈ $0.80.
