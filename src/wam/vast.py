@@ -67,7 +67,11 @@ def vast(*args: str, raw: bool = True):
 
 
 def offers(query: str = QUERY) -> list[dict]:
-    return vast("search", "offers", query, "-o", "dph_total")
+    """Offers meeting the criteria, cheapest first, without machines that failed us before (ledger `bad_host`)."""
+    bad = [e for e in ledger() if e.get("bad_host")]
+    machines, ids = {e.get("machine") for e in bad} - {None}, {e.get("offer") for e in bad}
+    return [o for o in vast("search", "offers", query, "-o", "dph_total")
+            if o.get("machine_id") not in machines and o.get("id") not in ids]
 
 
 # -- the ledger ---------------------------------------------------------------------------------------
@@ -173,16 +177,22 @@ def _run_on(off: dict, name: str, command: str, uploads: list[str], fetch: list[
                "--label", f"wam-{name}", "--cancel-unavail")
     iid = int(res["new_contract"])
     t_start = time.time()
-    entry = {"name": name, "instance": iid, "offer": off["id"], "dph": dph, "start": _now()}
+    entry = {"name": name, "instance": iid, "offer": off["id"], "machine": off.get("machine_id"), "dph": dph,
+             "start": _now()}
     ok_fetch, rc, slow = False, None, None
     try:
-        m = _wait_running(iid)
-        mbs = _upload_speed(m)
-        print(f"[{name}] instance {iid} up at {m.host}:{m.port} after {(time.time() - t_start) / 60:.1f} min; "
-              f"upload {mbs:.1f} MB/s", flush=True)
+        try:
+            m = _wait_running(iid)
+            mbs = _upload_speed(m)
+        except Exception as exc:  # noqa: BLE001: a host that won't start or connect counts as a bad host
+            mbs, m = 0.0, None
+            print(f"[{name}] instance {iid} failed to start or connect: {exc}", flush=True)
+        if m is not None:
+            print(f"[{name}] instance {iid} up at {m.host}:{m.port} after {(time.time() - t_start) / 60:.1f} min; "
+                  f"upload {mbs:.1f} MB/s", flush=True)
         if mbs < MIN_UPLOAD_MBS:
             slow = f"upload to instance {iid} only {mbs:.2f} MB/s (< {MIN_UPLOAD_MBS})"
-            entry["slow_upload_mbs"] = round(mbs, 2)
+            entry.update({"slow_upload_mbs": round(mbs, 2), "bad_host": True})
         else:
             _setup(m, uploads)
             rc = _job(m, name, command, max_hours, t_start)
