@@ -38,7 +38,7 @@ from toycar.observe import OBS_OFFSETS
 
 from . import encoder as Enc
 from .model import pose_features
-from .runs import CHECKPOINTS, _rel, _sha256, data_path
+from .runs import CHECKPOINTS, _rel, _sha256, data_path, usable_cpus
 
 FORMAT = 1
 PRE = -min(OBS_OFFSETS)  # Pre-history Ticks a Window at t = 0 observes
@@ -138,7 +138,7 @@ def build(data: Path, encoder: str, *, split: str = "train", device=None, root: 
     dev = pick_device(device)
     es = open_dataset(data, check=False).split(split)
     if es.version >= 2:
-        es.background_cache("train")  # build the background cache first, so the workers only map it
+        es.background_cache("train", workers=workers or usable_cpus())  # built first: the workers only map it
     enc = Enc.load(encoder, device=dev, root=root)
     card_sha = Enc.card_sha256(Enc.card_of(encoder, root))
     expect = _expect(data, es, encoder, card_sha, enc.grid)
@@ -147,7 +147,7 @@ def build(data: Path, encoder: str, *, split: str = "train", device=None, root: 
     tmp = npy.with_name(npy.stem + ".tmp.npy")
     arr = np.lib.format.open_memmap(tmp, mode="w+", dtype=np.float32, shape=tuple(expect["shape"]))
     E, N = len(es), expect["shape"][0]
-    workers = workers or max(1, (os.cpu_count() or 2) - 1)
+    workers = workers or max(1, usable_cpus() - 1)
     print(f"Latent cache: {E} episodes, {N:,} Frames of {_rel(data)} {split}, Encoder {encoder} on {dev}, "
           f"{workers} render workers → {_rel(npy)} ({arr.nbytes / 2**30:.1f} GiB)", flush=True)
     t0, pos, done, buf = time.time(), 0, 0, np.empty((0, 64, 64, 3), np.uint8)

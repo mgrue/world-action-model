@@ -52,3 +52,13 @@ def test_slow_host_tries_the_next_offer(ledger, monkeypatch):
     tried.clear()
     monkeypatch.setattr(V, "_run_on", lambda off, *a, **k: (tried.append(off["id"]), (_ for _ in ()).throw(V._Slow("s"))))
     assert V.run("job", "true", [], [], max_hours=1) == 1 and tried == [1, 2, 3]  # gives up after TRIES
+
+
+def test_usable_cpus_reads_the_cgroup_quota(tmp_path):
+    from wam.runs import usable_cpus
+
+    assert usable_cpus(tmp_path) >= 1  # no cgroup files: the affinity mask
+    (tmp_path / "cpu.max").write_text("2800000 100000\n")
+    assert usable_cpus(tmp_path) == min(28, usable_cpus(tmp_path / "none"))
+    (tmp_path / "cpu.max").write_text("max 100000\n")
+    assert usable_cpus(tmp_path) == usable_cpus(tmp_path / "none")

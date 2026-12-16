@@ -50,6 +50,27 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
 
 
+def usable_cpus(root: Path = Path("/sys/fs/cgroup")) -> int:
+    """CPUs this process may use: its affinity mask, capped by a cgroup CPU quota. In a rented container
+    `os.cpu_count()` reports the host's cores (a 28-core rental can show far more), and that many workers
+    exhaust its RAM."""
+    n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    try:
+        v2 = root / "cpu.max"
+        if v2.exists():
+            quota, period = v2.read_text().split()[:2]
+            if quota != "max":
+                n = min(n, max(1, int(quota) // int(period)))
+        elif (root / "cpu" / "cpu.cfs_quota_us").exists():
+            quota = int((root / "cpu" / "cpu.cfs_quota_us").read_text())
+            period = int((root / "cpu" / "cpu.cfs_period_us").read_text())
+            if quota > 0:
+                n = min(n, max(1, quota // period))
+    except (OSError, ValueError):
+        pass
+    return max(1, n)
+
+
 def _sync(device: torch.device) -> None:
     if device.type == "mps":
         torch.mps.synchronize()

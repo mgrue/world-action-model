@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
 import sys
 import time
@@ -42,7 +41,7 @@ from toycar.track import Track, TrackSpec, draw_track, relative_labels
 
 from .drive import (DEFAULT_SCHEME, MAX_STEPS, EpisodeRecord, EpisodeSpec, Scheme, run_episodes, spec_from_json,
                     spec_json)
-from .runs import CHECKPOINTS, _git_info, _now, _rel, _sha256
+from .runs import CHECKPOINTS, _git_info, _now, _rel, _sha256, usable_cpus
 
 FORMAT = 1
 HORIZON = 16
@@ -131,7 +130,7 @@ def label(recs: Sequence[EpisodeRecord], *, workers: int | None = None, horizon:
             for r in recs]
     if any(r.expert_branch is None for r in recs):
         raise ValueError("DAgger labels need the shadow expert's planned Branch (run_episodes(shadow_expert=True))")
-    workers = workers or max(1, (os.cpu_count() or 2) - 1)
+    workers = workers or max(1, usable_cpus() - 1)
     out: list[dict] = []
     t0 = time.time()
     pool = ProcessPoolExecutor(workers) if workers > 1 and len(jobs) > 1 else None
@@ -272,7 +271,7 @@ class DaggerWindows:
         self.seeds = np.array(seeds, np.int64)
         self.instruction = np.array(instr, np.int64)
         jobs = [(sp.track_spec, sp.look) for sp in specs]
-        workers = workers or max(1, (os.cpu_count() or 2) - 1)
+        workers = workers or max(1, usable_cpus() - 1)
         if workers > 1 and len(jobs) > 1:
             with ProcessPoolExecutor(workers) as pool:
                 subs = list(pool.map(_sub_job, jobs, chunksize=max(1, len(jobs) // (workers * 4))))

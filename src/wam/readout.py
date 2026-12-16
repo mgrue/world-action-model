@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 import warnings
@@ -48,7 +47,7 @@ from toycar.track import CURVATURE_AHEAD_M, Track
 
 from . import encoder as E
 from .data import FrameSampler
-from .runs import CHECKPOINTS, _git_info, _new_run_dir, _now, _rel, _sha256, data_path
+from .runs import CHECKPOINTS, _git_info, _new_run_dir, _now, _rel, _sha256, data_path, usable_cpus
 
 # THRESHOLDS version 2 (world v2 models ticket 04, "Readout threshold revision"): ≈ 1.5× the pixel CNN positive
 # control at 32k steps (0.246 / 0.538 m, 8.8 / 15.7° on the val gate cell), rounded; the nose is report-only.
@@ -664,7 +663,7 @@ def evaluate(encoder: E.Encoder, readout: Readout, ds: Dataset, split: str = "te
     if ds.version < 2:
         raise ValueError(f"{ds.path}: the readout needs Dataset v2 (format_version 2), got {ds.version}")
     readout.check_encoder(encoder)
-    workers = workers or os.cpu_count() or 1
+    workers = workers or usable_cpus()
     t0 = time.time()
     groups = {g: tuple(dict.fromkeys(lk for _, gg, lk in CELLS.values() if gg == g)) for g in PICK_STREAMS}
     sp_of = {"heldout": split, "train": "train"}
