@@ -2,8 +2,8 @@
 
 Labels: wayfinder:prototype
 Status: open
-Assignee:
-Blocked by: 04-a-pose-state-token-run-on-sup16.md, 10-parallel-rendering-and-a-cuda-device.md
+Assignee: mgrue
+Blocked by: 10-parallel-rendering-and-a-cuda-device.md
 Parent: ../MAP.md
 
 ## Question
@@ -33,6 +33,19 @@ To decide in the ticket:
 - **Storage:** DAgger Windows as an extra store next to Dataset v2, leaving the recorded splits and their hashes untouched.
 
 Not in this ticket: **distillation**, the same loop with the Pose State Token WAM as the labeller in place of the Expert (see "Not yet specified").
+
+## Design (agreed with the user, 2026-12-16)
+
+Unblocked from [A Pose State Token Run on sup16](04-a-pose-state-token-run-on-sup16.md) by the user: that blocker was only sequencing on one machine, and DAgger now runs on the rented GPU, so the two can run in parallel.
+
+1. **Start:** the 64k bigger network from [The Screen winner at full length](05-the-screen-winner-at-full-length.md), `runs/wam/20261216-1040-full-big-64k` (d=384, depth 12), not the d=256 baseline: it survives longest, so its rollouts reach more of each Track and the Forks.
+2. **States:** only **recoverable** visited states (`toycar.expert.recoverable`: the clean law survives 3 s within 2.5 m of a route from there), and only where the Expert's 16-Tick label itself drives crash-free. Drops the hopeless tail before a crash, keeps the drifted states the Expert's own data lacks.
+3. **Labels and video target:** from each kept state, roll the clean Expert law forward 16 Ticks (`expert.control` + `physics.step_state`; on `any` Forks the shadow Expert's planned branch at that Tick). Its actions are the Action Chunk, its states rendered give the future Frames: **actions and video trained on DAgger Windows** like on Dataset v2. Observation Frames t−6, t−3 come from the WAM's own trajectory.
+4. **Training:** **fine-tune** from the current weights each round, **16k steps** (short warm-up, the recipe's decay), on the **aggregate** (Dataset v2 plus the DAgger Windows of every round so far), **25 % DAgger Windows per batch** (one setting). Ranked by `dev` on the Mac per round; the final round also `gate`. If fine-tuning drifts, one from-scratch retrain on the final aggregate as a check.
+5. **Rounds:** **3 rounds × 240 rollout episodes** (40 per combination) on fresh `train`-distribution seeds, never `dev`, `gate` or robustness. Rollouts and fine-tune on the rented RTX 4090, closed loops on the Mac. **Stopping rule:** if after round 2 neither `dev` crashes nor steer vs lateral has moved much from round 0, stop and read instead of running round 3.
+6. **Storage:** `data/dagger-sup16/round-N/`, its own store next to Dataset v2 (whose splits and hashes stay untouched): per episode the drawn Track and Look specs (so the Mac renders Linux rollouts identically), the visited states, the kept Ticks, and per kept Tick the Expert's Action Chunk and its 16 future states.
+
+Budget estimate: rented ≈ 1 h per round incl. setup (≈ $1.50 for 3 rounds, of the $20); Mac ≈ 0.5 h `dev` per round plus ≈ 1.5 h `gate` (≈ 3 h of the 40).
 
 ## Check
 
