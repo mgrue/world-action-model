@@ -58,6 +58,7 @@ DEFAULT_RECIPE: dict = {
     "periodic_every": 8_000,
     "resume_every": 1_000,
     "eval_windows": None,  # None → the §9 set sizes
+    "dagger_frac": 0.25,  # share of DAgger Windows per batch when `dagger` lists rounds
 }
 VAL_CHUNK = 128
 STREAM_COLS = ("loss_video", "loss_action", "loss_action_hi_t", "loss_action_lo_t")
@@ -207,6 +208,20 @@ def make_config(config: dict, latent_channels: int | None = None) -> dict:
     return cfg
 
 
+def _init_config(config: dict) -> dict:
+    """`init`: fine-tune from a Run's EMA weights, so the model config and Encoder are the init Run's;
+    `--set` switches must agree with them."""
+    ic = json.loads((Path(config["init"]) / "config.json").read_text())
+    want = ModelConfig.from_dict(ic["model"]).to_dict()
+    asked = dict(config.get("model") or {})
+    bad = {k: v for k, v in asked.items() if want.get(k) != v}
+    if bad:
+        raise ValueError(f"--init {config['init']} has model {want}; these switches disagree: {bad}")
+    if config.get("encoder") not in (None, ic["encoder"]):
+        raise ValueError(f"--init {config['init']} uses Encoder {ic['encoder']!r}, not {config['encoder']!r}")
+    return {**config, "model": want, "encoder": ic["encoder"]}
+
+
 def train(config: dict, out: Path, *, resume: bool = False, device=None, root: Path = CHECKPOINTS,
           _stop_at: int | None = None) -> Path:
     """Run the §6 recipe. `out` is the parent of a new Run directory, or the Run directory with `resume`.
@@ -220,11 +235,19 @@ def train(config: dict, out: Path, *, resume: bool = False, device=None, root: P
         state = _read_weights(run / "resume.pt")
         dev = C.pick_device(device if device is not None else cfg["provenance"]["device"])
     else:
+        if config.get("init"):
+            config = _init_config(config)
         name = config.get("encoder", DEFAULT_RECIPE["encoder"])
         cfg = make_config(config, Enc.load(name, device="cpu", root=Path(root)).grid[0])
         dev = C.pick_device(device)
         cfg["data"] = _rel(data_path(cfg["data"]))
         cfg["provenance"] = _provenance(cfg, dev, root)
+        if cfg.get("init"):
+            cfg["init"] = _rel(Path(cfg["init"]))
+            cfg["provenance"]["init_checkpoint_sha256"] = _sha256(Path(cfg["init"]) / "checkpoint.pt")
+        if cfg.get("dagger"):
+            cfg["dagger"] = [_rel(Path(d)) for d in cfg["dagger"]]
+            cfg["provenance"]["dagger_manifest_sha256"] = [_sha256(Path(d) / "manifest.json") for d in cfg["dagger"]]
         run = _new_run_dir(out, cfg["name"])
         cfg["created"] = _now()
         cfg["resumes"] = []
@@ -303,6 +326,24 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
             lat = L.open_cache(sampler.es, cfg["data"], cfg["encoder"], enc, root=root)
         print(f"reading train Latents from {_rel(lat.path)} (built on {lat.meta.get('device')}; spot check "
               + ("exact" if lat.spot_max == 0 else f"within {lat.spot_max:.2g}") + ")", flush=True)
+    if state is None and cfg.get("init"):
+        ck = _read_weights(Path(cfg["init"]) / "checkpoint.pt")
+        if ck["config"] != cfg["model"]:
+            raise ValueError(f"--init {cfg['init']}: its model config differs from this Run's")
+        model.load_state_dict(ck["state_dict"])
+        ema.load_state_dict(ck["state_dict"])
+        print(f"fine-tuning from {cfg['init']} (its EMA weights)", flush=True)
+    dag = dsamp = None
+    nd = 0
+    if cfg.get("dagger"):
+        from .dagger import DaggerSampler, DaggerWindows
+
+        dag = DaggerWindows(cfg["dagger"], horizon=mcfg.horizon, future_frames=mcfg.future_frames)
+        dsamp = DaggerSampler(len(dag), seed=seed)
+        nd = int(round(B * float(cfg["dagger_frac"])))
+        if not 0 < nd < B:
+            raise ValueError(f"dagger_frac {cfg['dagger_frac']} gives {nd} of {B} Windows per batch")
+        print(f"DAgger: {len(dag):,} Windows from {len(cfg['dagger'])} round(s), {nd} of {B} per batch", flush=True)
     gen = torch.Generator().manual_seed(seed)
     val = ValSet(ds, mcfg, enc, int(cfg["val_windows"]), dev, int(cfg["val_seed"]))
     ev = _Eval(ds, mcfg, E.sizes(cfg["eval_windows"]))
@@ -316,6 +357,8 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
         opt.load_state_dict(state["opt"])
         sched.load_state_dict(state["sched"])
         sampler.set_state(state["sampler"])
+        if dsamp is not None:
+            dsamp.set_state(state["dagger_sampler"])
         gen.set_state(state["gen"])
         start, n_acc, elapsed0 = int(state["step"]), int(state["n_acc"]), float(state["elapsed"])
         acc = state["acc"].to(dev)
@@ -355,9 +398,12 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
     w_int = 0
     model.train()
     for step in range(start + 1, steps + 1):
-        idx = sampler.indices(B)
+        idx = sampler.indices(B - nd)
         raw = render_batch(windows, idx, mcfg.pose_token) if lat is None else lat.batch(windows, idx, mcfg.pose_token)
         batch = to_batch(raw, enc, mcfg, dev)
+        if nd:  # the DAgger share of the batch, rendered and encoded here (Dataset v2's part may be cached)
+            bd = to_batch(render_batch(dag, dsamp.indices(nd), mcfg.pose_token), enc, mcfg, dev)
+            batch = {k: None if v is None else torch.cat([v, bd[k]]) for k, v in batch.items()}
         d = flow.draw(mcfg, B, gen).to(dev)
         loss, parts = flow.loss(model, mcfg, batch, d)
         opt.zero_grad(set_to_none=True)
@@ -411,6 +457,7 @@ def _train_loop(cfg: dict, run: Path, dev: torch.device, state: dict | None, sto
             _save_atomic({
                 "model": model.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(),
                 "sched": sched.state_dict(), "step": step, "sampler": sampler.get_state(), "gen": gen.get_state(),
+                **({"dagger_sampler": dsamp.get_state()} if dsamp is not None else {}),
                 "acc": acc.cpu(), "n_acc": n_acc, "elapsed": time.time() - t0, "log_bytes": log_path.stat().st_size,
             }, run / "resume.pt")
             if step == stop_at:

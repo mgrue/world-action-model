@@ -388,6 +388,16 @@ def cmd_train(a) -> int:
                      "data": a.data, "encoder": a.encoder, "model": model}
         if a.latent_cache:
             cfg["latent_cache"] = True
+        if a.init:
+            cfg["init"] = str(a.init)
+            if a.encoder == T.DEFAULT_RECIPE["encoder"]:
+                del cfg["encoder"]  # the init Run's
+        if a.dagger:
+            cfg["dagger"] = [str(d) for d in a.dagger]
+            cfg["dagger_frac"] = a.dagger_frac
+        for k in ("lr", "warmup"):
+            if getattr(a, k) is not None:
+                cfg[k] = getattr(a, k)
         if a.batch is not None:
             cfg["batch"] = a.batch
         if a.eval_windows is not None:
@@ -476,6 +486,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="read the train split's Latents from the Latent cache (built first if missing); "
                          "same weights, faster")
     tr.add_argument("--resume", type=Path, metavar="RUN")
+    tr.add_argument("--init", type=Path, metavar="RUN",
+                    help="fine-tune from this Run's EMA weights (its model config and Encoder)")
+    tr.add_argument("--dagger", type=Path, nargs="+", metavar="DIR", help="DAgger rounds (`wam.dagger collect`) to mix in")
+    tr.add_argument("--dagger-frac", type=float, default=DEFAULT_RECIPE["dagger_frac"], help="share of DAgger Windows per batch")
+    tr.add_argument("--lr", type=float, help="peak learning rate (default 3e-4)")
+    tr.add_argument("--warmup", type=int, help="warm-up steps (default 1000)")
     tr.add_argument("--runs", type=Path, default=RUNS_DIR, help=hide)
     tr.add_argument("--root", type=Path, default=CHECKPOINTS, help=hide)
     tr.add_argument("--arch", help=hide)

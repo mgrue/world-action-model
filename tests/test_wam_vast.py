@@ -1,0 +1,37 @@
+"""The Vast.ai job runner (`wam.vast`) without renting anything: the budget gate, the ledger, the offer query."""
+
+import json
+
+import pytest
+
+from wam import vast as V
+
+
+@pytest.fixture
+def ledger(tmp_path, monkeypatch):
+    p = tmp_path / "vast-ledger.jsonl"
+    monkeypatch.setattr(V, "LEDGER", p)
+    return p
+
+
+def test_ledger_sums_with_prior(ledger):
+    assert V.spent() == pytest.approx(V.PRIOR_USD)
+    ledger.write_text("\n".join(json.dumps({"name": n, "instance": i, "dph": 0.4, "start": "x", "cost_usd": c})
+                                for n, i, c in (("a", 1, 0.5), ("b", 2, 1.25))) + "\n")
+    assert V.spent() == pytest.approx(V.PRIOR_USD + 1.75)
+
+
+def test_refuses_past_budget(ledger, monkeypatch):
+    created = []
+    monkeypatch.setattr(V, "offers", lambda q=V.QUERY: [{"id": 7, "dph_total": 0.5}])
+    monkeypatch.setattr(V, "vast", lambda *a, **k: created.append(a))
+    ledger.write_text(json.dumps({"name": "a", "instance": 1, "dph": 0.5, "start": "x", "cost_usd": 18.0}) + "\n")
+    with pytest.raises(RuntimeError, match="passes the \\$20 budget"):
+        V.run("job", "true", [], [], max_hours=2)  # 1.10 + 18 + 2 × 0.5 > 20
+    assert not created  # nothing rented
+
+
+def test_query_has_the_criteria():
+    for k in ("gpu_name=RTX_4090", "num_gpus=1", "verified=True", "reliability>=0.98", "cuda_vers>=13.0",
+              "cpu_ram>=32", "inet_down>=500", f"disk_space>={V.DISK_GB}", "geolocation in [SE,"):
+        assert k in V.QUERY

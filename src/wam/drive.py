@@ -453,6 +453,9 @@ class EpisodeRecord:
     replans: list[tuple[int, np.ndarray, np.ndarray | None]] = field(default_factory=list)
     wall_s: float = 0.0
     ms_per_replan: float | None = None
+    # (steps,) int8: the shadow expert's planned Branch after its act in the visited State (0 outer / 1 inner);
+    # None without a shadow expert. DAgger labels follow it (`wam.dagger`).
+    expert_branch: np.ndarray | None = None
 
     @property
     def steps(self) -> int:
@@ -541,7 +544,7 @@ def run_episodes(driver: Driver, specs: Sequence[EpisodeSpec], *, batch: int = 2
         driver.reset(specs, envs, list(states), [i[-1] for i in infos], observers)
     else:
         driver.reset([sp.public() for sp in specs], None, None, None, observers)
-    logs = [{"st": [states[j]], "ad": [], "ae": [], "dist": [], "ex": [], "sel": [], "replans": [], "ms": []}
+    logs = [{"st": [states[j]], "ad": [], "ae": [], "dist": [], "ex": [], "pb": [], "sel": [], "replans": [], "ms": []}
             for j in range(n)]
     walls = [0.0] * n
     alive = list(range(n))
@@ -560,7 +563,11 @@ def run_episodes(driver: Driver, specs: Sequence[EpisodeSpec], *, batch: int = 2
             s, info = states[j], infos[j][-1]
             assert info.steps == tick, (info.steps, tick)
             lg = logs[j]
-            lg["ex"].append(shadows[j].act(s, info).clean[0] if shadow_expert else math.nan)
+            if shadow_expert:
+                lg["ex"].append(shadows[j].act(s, info).clean[0])
+                lg["pb"].append(BRANCH_ID[shadows[j].planned_branch])
+            else:
+                lg["ex"].append(math.nan)
             a_drv = acts[r]
             a_exe = pushes[j](tick, a_drv)
             res = envs[j].step((float(a_exe[0]), float(a_exe[1])))
@@ -612,6 +619,7 @@ def _record(spec: EpisodeSpec, env: CarEnv, infos: list[Info], lg: dict, push: P
         dist_m=np.array(lg["dist"]), expert_steer=np.array(lg["ex"]), selected=np.array(lg["sel"], np.int64),
         dist0_m=track.distance_to_centerline(s0.x, s0.y), progress_m=float(last.progress_m),
         replans=lg["replans"], wall_s=wall, ms_per_replan=float(np.mean(lg["ms"])) if lg["ms"] else None,
+        expert_branch=np.array(lg["pb"], np.int8) if len(lg["pb"]) == len(lg["ex"]) else None,
     )
     attach_fork_references(rec, track)
     return rec
