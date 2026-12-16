@@ -153,3 +153,19 @@ def test_fine_tune_with_dagger(round1, tiny_v2, tiny_root, tmp_path):
 def test_observation_stack_shapes():  # the test Driver's log has the Observer's layout
     o = Observation(np.zeros((1, 3, 64, 64, 3), np.uint8), np.zeros(1, np.float32), np.zeros(1, np.int64))
     assert len(Observation.stack([o, o])) == 2
+
+
+def test_parallel_rollouts_match_run_episodes():
+    specs = [D.rollout_spec(2, k) for k in range(7)]  # 7 over 3 workers: uneven shards
+    a = run_episodes(Weaver(), specs, max_steps=50)
+    drv = Weaver()
+    b = D.parallel_rollouts(drv, specs, workers=3, max_steps=50)
+    assert len(a) == len(b) == 7
+    for ra, rb in zip(a, b):
+        assert ra.spec == rb.spec and ra.steps == rb.steps and ra.crash_tick == rb.crash_tick
+        for k in ("x", "y", "theta", "v", "action_exec", "expert_steer", "expert_branch", "lateral_m"):
+            assert np.array_equal(getattr(ra, k), getattr(rb, k)), k
+    ref = Weaver()  # the parallel driver saw the same Observations as an in-process one
+    run_episodes(ref, specs, max_steps=50)
+    assert ref.seen.keys() == drv.seen.keys()
+    assert all(np.array_equal(ref.seen[k][0], drv.seen[k][0]) and ref.seen[k][1:] == drv.seen[k][1:] for k in ref.seen)

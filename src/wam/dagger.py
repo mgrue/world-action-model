@@ -124,6 +124,146 @@ def _summary(recs: Sequence[EpisodeRecord], kept: Sequence[int]) -> dict:
             "kept_frac": float(sum(kept) / steps) if steps else float("nan")}
 
 
+class _Shard:
+    """One rollout worker's episodes: their envs, Observers and shadow experts, stepped as `run_episodes` does."""
+
+    def __init__(self, specs: Sequence[EpisodeSpec], max_steps: int) -> None:
+        from toycar.observe import Observer
+
+        from .drive import CLEAN, Push, reset_env
+
+        self.specs = list(specs)
+        self.envs, self.states, self.infos, self.pushes, self.shadows, self.obs = [], [], [], [], [], []
+        for sp in self.specs:
+            env, s, i = reset_env(sp, max_steps)
+            ob = Observer(env.resolution)
+            ob.reset(env.track, env.look, s, i.direction, sp.instruction, sp.seed)
+            ex = Expert(env.track, sp.instruction, CLEAN)
+            ex.reset(sp.seed, s, i)
+            self.envs.append(env), self.states.append(s), self.infos.append([i]), self.pushes.append(Push(sp))
+            self.obs.append(ob), self.shadows.append(ex)
+        self.logs = [{"st": [s], "ad": [], "ae": [], "dist": [], "ex": [], "pb": [], "sel": [], "replans": [],
+                      "ms": []} for s in self.states]
+        self.walls = [0.0] * len(self.specs)
+
+    def observe(self, js: Sequence[int]) -> list:
+        return [self.obs[j].observation() for j in js]
+
+    def step(self, tick: int, acts: dict[int, np.ndarray]) -> tuple[list[int], dict]:
+        """Step the local episodes `acts` keys; returns those that finished and the alive ones' Observations."""
+        from .drive import BRANCH_ID
+
+        t0 = time.perf_counter()
+        finished = []
+        for j, a_drv in acts.items():
+            s, info = self.states[j], self.infos[j][-1]
+            assert info.steps == tick, (info.steps, tick)
+            lg = self.logs[j]
+            lg["ex"].append(self.shadows[j].act(s, info).clean[0])
+            lg["pb"].append(BRANCH_ID[self.shadows[j].planned_branch])
+            a_exe = self.pushes[j](tick, a_drv)
+            res = self.envs[j].step((float(a_exe[0]), float(a_exe[1])))
+            self.states[j] = res.state
+            self.infos[j].append(res.info)
+            self.obs[j].step(res.state)
+            lg["st"].append(res.state), lg["ad"].append(a_drv), lg["ae"].append(a_exe), lg["sel"].append(-1)
+            lg["dist"].append(self.envs[j].track.distance_to_centerline(res.state.x, res.state.y))
+            if res.terminated or res.truncated:
+                finished.append(j)
+        dt = time.perf_counter() - t0
+        for j in acts:
+            self.walls[j] += dt / max(len(acts), 1)
+        alive = [j for j in acts if j not in finished]
+        return finished, dict(zip(alive, self.observe(alive)))
+
+    def records(self) -> list[EpisodeRecord]:
+        from .drive import _record
+
+        return [_record(sp, env, inf, lg, pu, w) for sp, env, inf, lg, pu, w in
+                zip(self.specs, self.envs, self.infos, self.logs, self.pushes, self.walls)]
+
+
+def _shard_main(conn, specs: list[EpisodeSpec], max_steps: int) -> None:
+    sh = _Shard(specs, max_steps)
+    conn.send(sh.observe(range(len(specs))))
+    while True:
+        msg = conn.recv()
+        if msg[0] == "step":
+            conn.send(sh.step(msg[1], msg[2]))
+        else:
+            conn.send(sh.records())
+            conn.close()
+            return
+
+
+def parallel_rollouts(driver, specs: Sequence[EpisodeSpec], *, workers: int, max_steps: int = MAX_STEPS,
+                      progress=None) -> list[EpisodeRecord]:
+    """`run_episodes` for a Learned driver with the per-episode CPU work (physics, rendering, shadow expert) in
+    `workers` processes: each owns a contiguous slice of the episodes, the driver still sees every running
+    episode in one call per Tick. Each episode's simulation depends on its own spec and actions only, so the
+    records equal `run_episodes`'s for the same actions."""
+    import multiprocessing as mp
+
+    from toycar.observe import Observation
+
+    if getattr(driver, "privileged", False):
+        raise ValueError("parallel_rollouts drives Learned drivers only")
+    specs = list(specs)
+    n = len(specs)
+    workers = max(1, min(workers, n))
+    bounds = np.linspace(0, n, workers + 1).astype(int)
+    ctx = mp.get_context("spawn")  # never fork a process that holds a CUDA context
+    conns, procs = [], []
+    for w in range(workers):
+        a, b = ctx.Pipe()
+        p = ctx.Process(target=_shard_main, args=(b, specs[bounds[w]:bounds[w + 1]], max_steps), daemon=True)
+        p.start()
+        conns.append(a), procs.append(p)
+    try:
+        obs: dict[int, object] = {}
+        for w, c in enumerate(conns):
+            for k, o in enumerate(c.recv()):
+                obs[int(bounds[w]) + k] = o
+        driver.reset([sp.public() for sp in specs], None, None, None, None)
+        alive = list(range(n))
+        done, tick = 0, 0
+        while alive:
+            batch = Observation.stack([obs[j] for j in alive])
+            acts = np.asarray(driver.act(list(alive), tick, batch, None), dtype=np.float64)
+            per: list[dict] = [{} for _ in conns]
+            owner = np.searchsorted(bounds, alive, side="right") - 1
+            for r, j in enumerate(alive):
+                per[owner[r]][j - int(bounds[owner[r]])] = acts[r]
+            for w, c in enumerate(conns):
+                if per[w]:
+                    c.send(("step", tick, per[w]))
+            finished = []
+            for w, c in enumerate(conns):
+                if per[w]:
+                    fin, ob = c.recv()
+                    finished += [int(bounds[w]) + k for k in fin]
+                    obs.update({int(bounds[w]) + k: o for k, o in ob.items()})
+            for j in finished:
+                alive.remove(j)
+                obs.pop(j, None)
+                done += 1
+                if progress is not None:
+                    progress(done, n)
+            tick += 1
+            if progress is not None and tick % 100 == 0:
+                progress(done, n, tick)
+        recs: list[EpisodeRecord] = []
+        for c in conns:
+            c.send(("records",))
+            recs += c.recv()
+        return recs
+    finally:
+        for p in procs:
+            p.join(timeout=10)
+            if p.is_alive():
+                p.terminate()
+
+
 def label(recs: Sequence[EpisodeRecord], *, workers: int | None = None, horizon: int = HORIZON) -> list[dict]:
     """`label_rollout` of each record, in a process pool, in order."""
     jobs = [(r.spec.track_spec, r.spec.direction, np.stack([r.x, r.y, r.theta, r.v], 1), r.expert_branch, horizon)
@@ -189,7 +329,8 @@ def write_round(out: Path, round_: int, recs: Sequence[EpisodeRecord], labels: S
 
 def collect(target: str | Path, round_: int, episodes: int, out: Path, *, device: str | None = None,
             batch: int | None = None, workers: int | None = None, scheme: Scheme = DEFAULT_SCHEME,
-            root: Path = CHECKPOINTS, horizon: int = HORIZON, max_steps: int = MAX_STEPS) -> dict:
+            root: Path = CHECKPOINTS, horizon: int = HORIZON, max_steps: int = MAX_STEPS,
+            rollout_workers: int | None = None) -> dict:
     """Drive `episodes` rollouts of round `round_` with the WAM `target`, label them, write the store `out`."""
     import torch
 
@@ -208,10 +349,13 @@ def collect(target: str | Path, round_: int, episodes: int, out: Path, *, device
           flush=True)
     t0 = time.time()
 
-    def progress(done: int, n: int) -> None:
-        print(f"  rollouts {done}/{n} finished, {(time.time() - t0) / 60:5.1f} min", flush=True)
+    def progress(done: int, n: int, tick: int | None = None) -> None:
+        print(f"  rollouts {done}/{n} finished" + (f", Tick {tick}" if tick is not None else "")
+              + f", {(time.time() - t0) / 60:5.1f} min", flush=True)
 
-    recs = run_episodes(driver, specs, batch=batch or episodes, progress=progress, max_steps=max_steps)
+    rw = rollout_workers or max(1, usable_cpus() - 1)
+    recs = parallel_rollouts(driver, specs, workers=rw, max_steps=max_steps, progress=progress) if rw > 1 else \
+        run_episodes(driver, specs, batch=batch or episodes, progress=progress, max_steps=max_steps)
     roll_s = time.time() - t0
     t1 = time.time()
     labels = label(recs, workers=workers, horizon=horizon)
@@ -222,7 +366,7 @@ def collect(target: str | Path, round_: int, episodes: int, out: Path, *, device
             "policy_checkpoint_sha256": _sha256(ck) if ck is not None and ck.exists() else None,
             "encoder": (pol.run_config or pol.card or {}).get("encoder"), "scheme": scheme.__dict__,
             "device": str(pol.device), "torch_version": torch.__version__, "max_steps": max_steps,
-            "rollout_s": round(roll_s, 1), "label_s": round(label_s, 1)}
+            "rollout_s": round(roll_s, 1), "label_s": round(label_s, 1), "rollout_workers": rw}
     m = write_round(out, round_, recs, labels, meta, horizon)
     print(f"round {round_}: {m['crashes']}/{m['episodes']} crashed, median crash Tick {m['median_crash_tick']:.0f}, "
           f"{m['windows']:,} of {m['visited_ticks']:,} visited Ticks kept ({m['kept_frac']:.0%}); "
@@ -355,13 +499,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     c.add_argument("--out", type=Path, required=True)
     c.add_argument("--device", choices=("mps", "cuda", "cpu"))
     c.add_argument("--batch", type=int, help="episodes sampled per model call (default: all)")
-    c.add_argument("--workers", type=int)
+    c.add_argument("--workers", type=int, help="label workers (default: usable CPUs − 1)")
+    c.add_argument("--rollout-workers", type=int, help="rollout processes (default: usable CPUs − 1; 1 = in-process)")
     c.add_argument("--root", type=Path, default=CHECKPOINTS, help=argparse.SUPPRESS)
     i = sub.add_parser("info", help="summarise DAgger rounds")
     i.add_argument("dirs", type=Path, nargs="+")
     a = ap.parse_args(argv)
     if a.cmd == "collect":
-        collect(a.target, a.round, a.episodes, a.out, device=a.device, batch=a.batch, workers=a.workers, root=a.root)
+        collect(a.target, a.round, a.episodes, a.out, device=a.device, batch=a.batch, workers=a.workers, root=a.root,
+                rollout_workers=a.rollout_workers)
         return 0
     for d in a.dirs:
         m = json.loads((d / "manifest.json").read_text())
