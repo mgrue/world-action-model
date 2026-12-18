@@ -72,3 +72,16 @@ Budget estimate: rented ≈ 1 h per round incl. setup (≈ $1.50 for 3 rounds, o
 - Instruction following does not move: on `outer`/`inner` the car takes the wrong side of the island in about half the Fork passages; `any` has none. It is now the largest gap to the gate, with Pace.
 - Stopping rule after round 2: both crashes and steer~lateral moved, so round 3 ran.
 - Time: rented $2.81 of $20 in all (rounds 0.55 + 0.37 + 0.48 incl. a failed start); Mac ≈ 3.6 h of `dev` (1.1 + 1.3 + 1.2).
+
+## Gate (2026-12-18): round 3, FAIL
+
+`runs/drive/20261218-0729-20261216-2051-dagger-r3`, 120 episodes, default Scheme, next to the round-0 gate `runs/drive/20261216-1339-20261216-1040-full-big-64k`:
+
+| gate | crashes | median crash Tick | Pace | followed | wrong passages | island crashes | dist mean / p95 | steer~lateral | verdict |
+|---|---|---|---|---|---|---|---|---|---|
+| round 0 (64k) | 77.5 % | 256 | 0.395 | 88.3 % | 17 | 51 | 0.37 / 0.94 m | −0.17 | FAIL |
+| round 3 | 22.5 % [15.9, 30.8] | 900 | 0.773 | 72.5 % | 52 | 26 | 0.22 / 0.59 m | −0.23 | FAIL (crashes, Pace, followed) |
+
+- Paired Δ crash Tick +388 [+321, +455], P(>0) 1.000.
+- `followed` is not comparable across the two: round 0 crashed before most Forks (17 wrong passages on few passages), round 3 passes many more Forks and takes the wrong side on `outer`/`inner` often (52; `any` none). Instruction following is the largest gap left, then crashes (22.5 % vs ≤ 5 %), then Pace (0.773 vs ≥ 0.85). Balance passes (52.0 %).
+- Mac time: 3.1 h (plus ≈ 0.05 h of a cancelled start), so DAgger used ≈ 6.8 h of Mac GPU and $2.81 rented.
