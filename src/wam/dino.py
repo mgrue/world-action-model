@@ -169,7 +169,7 @@ class DinoEncoder:
 # -- the label-free PCA --------------------------------------------------------------------
 def _cells(f: Tensor) -> Tensor:
     """(B, D, 8, 8) → (B·64, D) float64 on CPU."""
-    return f.permute(0, 2, 3, 1).reshape(-1, f.shape[1]).double().cpu()
+    return f.permute(0, 2, 3, 1).reshape(-1, f.shape[1]).cpu().double()  # MPS has no float64
 
 
 def _top(cov: Tensor, k: int) -> Tensor:
