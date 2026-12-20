@@ -53,7 +53,13 @@ def _load_vae(name: str | Path, device, root: Path) -> Encoder:
     return C.load(name, device, root=root)
 
 
-KINDS: dict[str, Callable[[str | Path, object, Path], Encoder]] = {"vae": _load_vae}
+def _load_dino(name: str | Path, device, root: Path) -> Encoder:
+    from . import dino  # needs timm (the `model` group); imported only for a dino card
+
+    return dino.load(name, device, root)
+
+
+KINDS: dict[str, Callable[[str | Path, object, Path], Encoder]] = {"vae": _load_vae, "dino": _load_dino}
 
 
 def card_of(name: str | Path, root: Path = CHECKPOINTS) -> dict:
