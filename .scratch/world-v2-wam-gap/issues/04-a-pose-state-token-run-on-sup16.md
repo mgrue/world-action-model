@@ -2,7 +2,7 @@
 
 Labels: wayfinder:prototype
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 02-a-pose-state-token-switch.md, 03-recipe-screens-on-sup16.md
 Parent: ../MAP.md
 
