@@ -2,7 +2,7 @@
 
 Labels: wayfinder:prototype
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 07-research-a-pretrained-frozen-encoder.md
 Parent: ../MAP.md
 
