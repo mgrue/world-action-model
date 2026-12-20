@@ -17,3 +17,9 @@ HITL. Budget ≈ 5–9 GPU-hours. If it passes the `gate`, it may be promoted un
 - §9 offline gates and the `gate` verdict next to `wam-v2` and the `sup16` winner.
 - A reading: the share of the `sup16` improvement that carries to `vae-v2`.
 - GPU time used.
+
+## Comments
+
+### Update from [DAgger on sup16](09-dagger-on-sup16.md) (2026-12-20)
+
+The `sup16` winner is now the bigger network at 64k steps **plus three DAgger rounds** (`gate` crashes 77.5 % → 22.5 %), and that ticket's Check names DAgger on `vae-v2` as a next step. So "the winner's recipe" here includes the DAgger rounds, with `wam.dagger` and the rented runner (`prototypes/09-dagger/round.sh` takes any init Run; it needs the `vae-v2` Encoder in place of `sup16`). Training moves to the rented GPU; closed loops stay on the Mac. Open when claimed: whether to `gate` round 0 as well, and the number of rounds (`sup16` plateaued after 2).

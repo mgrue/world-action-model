@@ -1,7 +1,7 @@
 # DAgger on sup16
 
 Labels: wayfinder:prototype
-Status: open
+Status: closed
 Assignee: mgrue
 Blocked by: 10-parallel-rendering-and-a-cuda-device.md
 Parent: ../MAP.md
@@ -71,7 +71,7 @@ Budget estimate: rented ≈ 1 h per round incl. setup (≈ $1.50 for 3 rounds, o
 - Rollout crash rates on fresh `train` episodes: 81.7 % (round 1, by round 0), 41.2 % (round 2), 24.6 % (round 3).
 - Instruction following does not move: on `outer`/`inner` the car takes the wrong side of the island in about half the Fork passages; `any` has none. It is now the largest gap to the gate, with Pace.
 - Stopping rule after round 2: both crashes and steer~lateral moved, so round 3 ran.
-- Time: rented $2.81 of $20 in all (rounds 0.55 + 0.37 + 0.48 incl. a failed start); Mac ≈ 3.6 h of `dev` (1.1 + 1.3 + 1.2).
+- Time: rented $1.71 (rounds 0.87 + 0.37 + 0.48, incl. $0.38 on hosts that failed the upload probe or wouldn't connect); Mac ≈ 3.6 h of `dev` (1.1 + 1.3 + 1.2).
 
 ## Gate (2026-12-18): round 3, FAIL
 
@@ -84,4 +84,31 @@ Budget estimate: rented ≈ 1 h per round incl. setup (≈ $1.50 for 3 rounds, o
 
 - Paired Δ crash Tick +388 [+321, +455], P(>0) 1.000.
 - `followed` is not comparable across the two: round 0 crashed before most Forks (17 wrong passages on few passages), round 3 passes many more Forks and takes the wrong side on `outer`/`inner` often (52; `any` none). Instruction following is the largest gap left, then crashes (22.5 % vs ≤ 5 %), then Pace (0.773 vs ≥ 0.85). Balance passes (52.0 %).
-- Mac time: 3.1 h (plus ≈ 0.05 h of a cancelled start), so DAgger used ≈ 6.8 h of Mac GPU and $2.81 rented.
+- Mac time: 3.1 h (plus ≈ 0.05 h of a cancelled start), so DAgger used ≈ 6.8 h of Mac GPU and $1.71 rented.
+
+## Comments
+
+### Resolution (2026-12-20)
+
+**Yes, missing recovery data was a main cause of the crashes: three DAgger rounds cut `gate` crashes from 77.5 % to 22.5 %, but the WAM still fails the `gate`, now mostly on the Instruction.** Rollouts and fine-tunes on a rented RTX 4090 (≈ 1 h per round), closed loops on the Mac. [Results](../prototypes/09-dagger/RESULTS.md).
+
+| `gate` (120) | round 0 (64k) | **round 3** |
+|---|---|---|
+| crashes | 77.5 % | **22.5 %** [15.9, 30.8] |
+| median crash Tick | 256 | **900** |
+| Pace | 0.395 | **0.773** |
+| followed | 88.3 % | 72.5 % |
+| wrong passages / scored `outer`·`inner` passages | 17 / 85 (20 %) | 52 / 190 (27 %) |
+| dist mean / p95 | 0.37 / 0.94 m | 0.22 / 0.59 m |
+| steer~lateral (Expert −0.51) | −0.17 | −0.23 |
+
+Crash Tick, paired: +388 [+321, +455]. On `dev` the gain came in rounds 1 and 2 (+370, then +125 Ticks); round 3 added nothing (−31 [−77, +7]) while line keeping still improved.
+
+**Reading:**
+- The "correction reflex rises and crashes fall" branch of the Check: crashes fall a lot; the reflex rises only a little (−0.17 → −0.23, the Expert −0.51), so the WAM avoids drifting more than it corrects like the Expert.
+- **Instruction following did not improve** in any round: per scored `outer`/`inner` Fork passage, 20 % wrong before DAgger, 27 % after (`any` has no wrong passages). DAgger labels the Fork approach with the instructed Branch, so this is not missing states; the WAM doesn't use the Instruction reliably. It is now the largest gap to the `gate`, then crashes, then Pace.
+- Per the Check: DAgger on `vae-v2` (folded into [The winner on vae-v2](06-the-winner-on-vae-v2.md)) and RL fine-tuning ([RL fine-tuning on sup16](11-rl-fine-tuning-on-sup16.md)) come next; instruction following goes on the map as fog.
+
+The best `sup16` WAM is now `runs/wam/20261216-2051-dagger-r3` (a diagnostic Run, never promoted).
+
+GPU time: Mac ≈ 6.8 h (three `dev`, one `gate`); rented $1.71 (≈ 3.6 h incl. failed hosts). Code: `wam.dagger` (rollouts, labels, DAgger Windows, parallel rollouts), `wam.vast` (rented-GPU runner with ledger), `train --init/--dagger`.
