@@ -127,7 +127,7 @@ def _summary(recs: Sequence[EpisodeRecord], kept: Sequence[int]) -> dict:
 class _Shard:
     """One rollout worker's episodes: their envs, Observers and shadow experts, stepped as `run_episodes` does."""
 
-    def __init__(self, specs: Sequence[EpisodeSpec], max_steps: int) -> None:
+    def __init__(self, specs: Sequence[EpisodeSpec], max_steps: int, privileged: bool = False) -> None:
         from toycar.observe import Observer
 
         from .drive import CLEAN, Push, reset_env
@@ -145,8 +145,12 @@ class _Shard:
         self.logs = [{"st": [s], "ad": [], "ae": [], "dist": [], "ex": [], "pb": [], "sel": [], "replans": [],
                       "ms": []} for s in self.states]
         self.walls = [0.0] * len(self.specs)
+        self.privileged = privileged
 
     def observe(self, js: Sequence[int]) -> list:
+        """Each episode's Observation; for a privileged driver (Observation, State, Info)."""
+        if self.privileged:
+            return [(self.obs[j].observation(), self.states[j], self.infos[j][-1]) for j in js]
         return [self.obs[j].observation() for j in js]
 
     def step(self, tick: int, acts: dict[int, np.ndarray]) -> tuple[list[int], dict]:
@@ -183,8 +187,8 @@ class _Shard:
                 zip(self.specs, self.envs, self.infos, self.logs, self.pushes, self.walls)]
 
 
-def _shard_main(conn, specs: list[EpisodeSpec], max_steps: int) -> None:
-    sh = _Shard(specs, max_steps)
+def _shard_main(conn, specs: list[EpisodeSpec], max_steps: int, privileged: bool = False) -> None:
+    sh = _Shard(specs, max_steps, privileged)
     conn.send(sh.observe(range(len(specs))))
     while True:
         msg = conn.recv()
@@ -201,13 +205,17 @@ def parallel_rollouts(driver, specs: Sequence[EpisodeSpec], *, workers: int, max
     """`run_episodes` for a Learned driver with the per-episode CPU work (physics, rendering, shadow expert) in
     `workers` processes: each owns a contiguous slice of the episodes, the driver still sees every running
     episode in one call per Tick. Each episode's simulation depends on its own spec and actions only, so the
-    records equal `run_episodes`'s for the same actions."""
+    records equal `run_episodes`'s for the same actions. A privileged driver (a WAM with the Pose State Token)
+    also gets the true States and Infos, as in `run_episodes`."""
     import multiprocessing as mp
 
     from toycar.observe import Observation
 
-    if getattr(driver, "privileged", False):
-        raise ValueError("parallel_rollouts drives Learned drivers only")
+    from types import SimpleNamespace
+
+    from toycar.track import Track as _Track
+
+    privileged = bool(getattr(driver, "privileged", False))
     specs = list(specs)
     n = len(specs)
     workers = max(1, min(workers, n))
@@ -216,7 +224,8 @@ def parallel_rollouts(driver, specs: Sequence[EpisodeSpec], *, workers: int, max
     conns, procs = [], []
     for w in range(workers):
         a, b = ctx.Pipe()
-        p = ctx.Process(target=_shard_main, args=(b, specs[bounds[w]:bounds[w + 1]], max_steps), daemon=True)
+        p = ctx.Process(target=_shard_main, args=(b, specs[bounds[w]:bounds[w + 1]], max_steps, privileged),
+                        daemon=True)
         p.start()
         conns.append(a), procs.append(p)
     try:
@@ -224,12 +233,20 @@ def parallel_rollouts(driver, specs: Sequence[EpisodeSpec], *, workers: int, max
         for w, c in enumerate(conns):
             for k, o in enumerate(c.recv()):
                 obs[int(bounds[w]) + k] = o
-        driver.reset([sp.public() for sp in specs], None, None, None, None)
+        if privileged:  # the envs live in the workers: the driver gets their Tracks (rebuilt from the specs)
+            envs = [SimpleNamespace(track=_Track.of(sp.track_spec)) for sp in specs]
+            driver.reset(specs, envs, [obs[j][1] for j in range(n)], [obs[j][2] for j in range(n)], None)
+        else:
+            driver.reset([sp.public() for sp in specs], None, None, None, None)
         alive = list(range(n))
         done, tick = 0, 0
         while alive:
-            batch = Observation.stack([obs[j] for j in alive])
-            acts = np.asarray(driver.act(list(alive), tick, batch, None), dtype=np.float64)
+            if privileged:
+                batch = Observation.stack([obs[j][0] for j in alive])
+                priv = ([obs[j][1] for j in alive], [obs[j][2] for j in alive])
+            else:
+                batch, priv = Observation.stack([obs[j] for j in alive]), None
+            acts = np.asarray(driver.act(list(alive), tick, batch, priv), dtype=np.float64)
             per: list[dict] = [{} for _ in conns]
             owner = np.searchsorted(bounds, alive, side="right") - 1
             for r, j in enumerate(alive):
@@ -343,8 +360,8 @@ def collect(target: str | Path, round_: int, episodes: int, out: Path, *, device
         raise ValueError(f"episodes must be a positive multiple of {len(COMBINATIONS)}, ≤ {ROUND_SEEDS}")
     specs = [rollout_spec(round_, k) for k in range(episodes)]
     driver, pol = make_driver(str(target), scheme, device=device, root=root, batch=batch or episodes)
-    if pol is None or driver.privileged:
-        raise ValueError(f"{target}: DAgger rollouts need a Learned (non-privileged) WAM")
+    if pol is None or (driver.privileged and not driver.pose):
+        raise ValueError(f"{target}: DAgger rollouts need a WAM (Learned, or privileged by the Pose State Token)")
     print(f"DAgger round {round_}: {episodes} rollouts by {target} on {pol.device}, batch {batch or episodes}",
           flush=True)
     t0 = time.time()
@@ -366,7 +383,8 @@ def collect(target: str | Path, round_: int, episodes: int, out: Path, *, device
             "policy_checkpoint_sha256": _sha256(ck) if ck is not None and ck.exists() else None,
             "encoder": (pol.run_config or pol.card or {}).get("encoder"), "scheme": scheme.__dict__,
             "device": str(pol.device), "torch_version": torch.__version__, "max_steps": max_steps,
-            "rollout_s": round(roll_s, 1), "label_s": round(label_s, 1), "rollout_workers": rw}
+            "rollout_s": round(roll_s, 1), "label_s": round(label_s, 1), "rollout_workers": rw,
+            "pose_token": bool(driver.pose)}
     m = write_round(out, round_, recs, labels, meta, horizon)
     print(f"round {round_}: {m['crashes']}/{m['episodes']} crashed, median crash Tick {m['median_crash_tick']:.0f}, "
           f"{m['windows']:,} of {m['visited_ticks']:,} visited Ticks kept ({m['kept_frac']:.0%}); "

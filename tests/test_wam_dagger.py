@@ -42,6 +42,31 @@ class Weaver:
         return np.array([[steer + 0.1 * j, 0.6] for j in rows])
 
 
+class PoseWeaver(Weaver):
+    """A privileged test Driver: steers against the true lateral offset it gets from the States (like a WAM with
+    the Pose State Token), plus a weave."""
+
+    name = "pose-weaver"
+    privileged = True
+
+    def reset(self, specs, envs, states, infos, observers=None):
+        super().reset(specs, envs, states, infos, observers)
+        self.tracks = [e.track for e in envs]
+        self.dirs = [i.direction for i in infos]
+
+    def act(self, rows, tick, obs, privileged):
+        from toycar.track import relative_labels
+
+        super().act(rows, tick, obs, privileged)
+        out = []
+        for r, j in enumerate(rows):
+            s = privileged[0][r]
+            lat = relative_labels(self.tracks[j], s.x, s.y, s.theta, self.dirs[j]).lateral_m
+            self.seen[(j, tick, "lat")] = lat
+            out.append([-0.8 * lat + 0.5 * math.sin(tick / 5.0), 0.6])
+        return np.array(out)
+
+
 @pytest.fixture(scope="module")
 def round1(tmp_path_factory):
     specs = [D.rollout_spec(1, k) for k in range(6)]
@@ -169,3 +194,29 @@ def test_parallel_rollouts_match_run_episodes():
     run_episodes(ref, specs, max_steps=50)
     assert ref.seen.keys() == drv.seen.keys()
     assert all(np.array_equal(ref.seen[k][0], drv.seen[k][0]) and ref.seen[k][1:] == drv.seen[k][1:] for k in ref.seen)
+
+
+def test_parallel_rollouts_privileged_driver():
+    """A privileged driver gets the true States in the workers' run as in run_episodes (the Pose State Token)."""
+    specs = [D.rollout_spec(3, k) for k in range(5)]
+    ref = PoseWeaver()
+    a = run_episodes(ref, specs, max_steps=40)
+    drv = PoseWeaver()
+    b = D.parallel_rollouts(drv, specs, workers=2, max_steps=40)
+    for ra, rb in zip(a, b):
+        assert ra.steps == rb.steps and ra.crash_tick == rb.crash_tick
+        for k in ("x", "y", "theta", "v", "action_exec", "expert_branch"):
+            assert np.array_equal(getattr(ra, k), getattr(rb, k)), k
+    lat = {k: v for k, v in ref.seen.items() if len(k) == 3}
+    assert lat and all(drv.seen[k] == v for k, v in lat.items())
+
+
+def test_pose_token_from_scratch_with_dagger_then_collect(round1, tiny_v2, tiny_root, tmp_path):
+    """The planned Pose State Token path: train from scratch on the data plus DAgger Windows, then a DAgger round
+    driven by that privileged WAM in rollout workers."""
+    run = T.train({**SMOKE, "steps": 4, "seed": 0, "data": str(tiny_v2), "model": {**TINY, "pose_token": True},
+                   "dagger": [str(round1[0])], "dagger_frac": 0.25}, tmp_path / "pose", device="cpu", root=tiny_root)
+    assert json.loads((run / "config.json").read_text())["model"]["pose_token"] is True
+    m = D.collect(run, 4, 6, tmp_path / "round-4", device="cpu", workers=2, root=tiny_root, max_steps=30,
+                  rollout_workers=2)
+    assert m["pose_token"] is True and m["episodes"] == 6
