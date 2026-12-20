@@ -26,3 +26,4 @@ HITL: the bar for "clearly beats the plateau", which graduates the fog patch "A 
   - measure Frames/s on MPS.
 
   Compare plain PCA with the within-episode split. Download needs the user's OK: it's an outside service.
+- 2026-12-20, the bar (agreed with the user before the readout): **lateral p95 ≤ 1.0 m and nose ≥ 95 %** on the val `gate` cell (held-out Tracks × training Looks), "halfway to `sup16`". Passing it graduates "A WAM on the pretrained Encoder". Pre-checks: `timm` 1.0.32 and torchvision 0.29.2 install with torch 2.15 / Python 3.14; both weight sets download from Hugging Face without a gate (timm mirrors, 21.6 M params each); MPS matches CPU to 1e-4; ≈ 97 Frames/s at 256 px (DINOv3) and 95 at 224 (DINOv2), 433 at 128. Code: `wam.dino` (e830d8f); queue [prototypes/08-dino/queue.sh](../prototypes/08-dino/queue.sh), log `runs/dino-08.log`.
