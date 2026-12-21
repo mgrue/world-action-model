@@ -21,3 +21,20 @@ Readouts: `runs/readout/20261220-2302-20261220-2302-dinov3-s16-split`, `…-2354
 PCA (split): the car half holds 44 % (DINOv3) / 26 % (DINOv2) of the within-episode residual variance, the background half 12 % / 29 %.
 
 GPU time: Mac ≈ 2.5 h (three builds × 5 min, three readouts × 45 min, checks and a smoke build).
+
+## Nose-aimed variant (2026-12-21)
+
+DINOv2 S/14 reg4, split PCA, **block 8 of 12** and **nearest-neighbour upscaling** (`--interp nearest`, 736f8f6). Queue [variant.sh](variant.sh), log `runs/dino-08-variant.log`, readout `runs/readout/20261221-0654-20261221-0654-dinov2-s14-split-b8-nearest`. Decision rule agreed beforehand: unless the nose moves clearly above 80 %, resolve as "doesn't beat the plateau".
+
+| val, `gate` cell | DINOv2 S/14 split (last block, bilinear) | same, block 8, nearest |
+|---|---|---|
+| lateral p95 | 3.33 m | 3.17 m |
+| rel. heading p95 | 22.4° | 22.6° |
+| nose | 64.1 % | **74.1 %** |
+| lateral with the true direction, p95 | 0.59 m | 0.61 m |
+| car axis p95 | 18.2° | 18.4° |
+| branch | 96.3 % | 95.6 % |
+
+The nose responds (+10 points) but stays below the plateau (79–91 %) and far from the bar (95 %); lateral p95 still fails (3.17 m against 1.0 m). Position, axis and branch are unchanged. PCA: the car half holds 28 % of the within-episode residual variance.
+
+GPU time: Mac ≈ 0.7 h (build 4 min, readout 36 min); ticket 08 in all ≈ 3.2 h.
