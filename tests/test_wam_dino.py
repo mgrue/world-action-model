@@ -85,3 +85,15 @@ def test_split_needs_even_C(train):
                         {"input_size": 64, "block": -1, "C": 3}, device="cpu")
     with pytest.raises(ValueError, match="even"):
         D.fit_pca(enc, train, C=3, mode="split", n_frames=8, n_clips=2, offsets=(0, 10), log=False)
+
+
+def test_interp_is_on_the_card_and_used(train):
+    kw = {**TINY["model_kwargs"], "patch_size": 8}  # 128 px → 16 × 16 tokens, so the 64-px Frame is upscaled
+    bb = D.create_backbone(TINY["timm_name"], 128, pretrained=False, model_kwargs=kw)
+    frames = train.frames(0, [0, 5], "train")
+    f = {m: D.DinoEncoder(bb, {"input_size": 128, "block": -1, "C": 8, "interp": m}, device="cpu").features(frames)
+         for m in D.INTERPS}
+    assert f["nearest"].shape == f["bilinear"].shape and not torch.allclose(f["nearest"], f["bilinear"])
+    assert D.DinoEncoder(bb, {"input_size": 128, "block": -1, "C": 8}, device="cpu").interp == "bilinear"  # old cards
+    with pytest.raises(ValueError, match="interp"):
+        D.DinoEncoder(bb, {"input_size": 128, "block": -1, "C": 8, "interp": "bicubic"}, device="cpu")

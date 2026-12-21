@@ -5,7 +5,7 @@
     python -m wam.readout eval runs/dino/<stamp>-dinov3-s16 --split val
 
 Pipeline (world v2 WAM gap, ticket 08; research/pretrained-encoder.md):
-1. uint8 (B, 64, 64, 3) → [0, 1] → bilinear upscale to `input_size` (16 patches a side) → ImageNet normalisation;
+1. uint8 (B, 64, 64, 3) → [0, 1] → upscale (`interp`: bilinear, or nearest to keep the car's few pixels sharp) to `input_size` (16 patches a side) → ImageNet normalisation;
 2. the backbone's patch tokens after block `block` (final norm applied): (B, D, 16, 16);
 3. `pixel_unshuffle(2)` → (B, 4D, 8, 8), which keeps where the car sits inside each 8-px cell;
 4. PCA to C channels, one basis shared by all 64 cells, fitted label-free on train-Look Frames:
@@ -59,6 +59,7 @@ FIT_SEED = 0
 FRAME_STREAM = 20  # ordinary PCA Frames (streams 0–14 are taken)
 CLIP_STREAM = 21  # residual PCA Clips
 CHUNK = 128  # Frames per backbone call (256 × 256 inputs)
+INTERPS = ("bilinear", "nearest")
 RUNS_DIR = Path("runs/dino")
 
 
@@ -100,6 +101,9 @@ class DinoEncoder:
         self.name = name
         self.input_size = int(cfg["input_size"])
         self.block = int(cfg["block"])
+        self.interp = cfg.get("interp", "bilinear")
+        if self.interp not in INTERPS:
+            raise ValueError(f"interp {self.interp!r}: known {INTERPS}")
         self.C = int(cfg["C"])
         self.grid = (self.C, E.GRID, E.GRID)
         self._px_mean = torch.tensor(IMAGENET_MEAN, device=self.device).view(1, 3, 1, 1)
@@ -130,7 +134,8 @@ class DinoEncoder:
         outs = []
         for i in range(0, t.shape[0], CHUNK):
             x = t[i : i + CHUNK].to(self.device).permute(0, 3, 1, 2).float() / 255.0
-            x = F.interpolate(x, size=(self.input_size, self.input_size), mode="bilinear", align_corners=False)
+            x = F.interpolate(x, size=(self.input_size, self.input_size), mode=self.interp,
+                              align_corners=False if self.interp == "bilinear" else None)
             x = (x - self._px_mean) / self._px_std
             f = self.backbone.forward_intermediates(x, indices=[self.block], norm=True, stop_early=True,
                                                     intermediates_only=True)[0]
@@ -240,7 +245,7 @@ def fit_pca(enc: DinoEncoder, es, *, C: int, mode: str, n_frames: int = FIT_FRAM
 
 # -- build / load --------------------------------------------------------------------------
 def build(es, *, name: str, model: str = "dinov3-s16", C: int = DEFAULT_C, pca: str = "split", block: int = -1,
-          runs: Path = RUNS_DIR, device=None, pretrained: bool = True, model_kwargs: dict | None = None,
+          interp: str = "bilinear", runs: Path = RUNS_DIR, device=None, pretrained: bool = True, model_kwargs: dict | None = None,
           timm_name: str | None = None, input_size: int | None = None, n_frames: int = FIT_FRAMES,
           n_clips: int = FIT_CLIPS, offsets: Sequence[int] = CLIP_OFFSETS, norm_frames: int = E.NORM_FRAMES,
           dataset_path: Path | None = None,
@@ -258,13 +263,13 @@ def build(es, *, name: str, model: str = "dinov3-s16", C: int = DEFAULT_C, pca: 
     commit, dirty = _git_info()
     cfg = {"kind": KIND, "model": model, "timm_name": timm_name, "pretrained": pretrained,
            "model_kwargs": model_kwargs or {}, "weights_sha256": weights_sha256(bb), "input_size": input_size,
-           "interp": "bilinear", "pixel_norm": "imagenet", "block": block, "fold": FOLD, "C": C, "pca": pca,
+           "interp": interp, "pixel_norm": "imagenet", "block": block, "fold": FOLD, "C": C, "pca": pca,
            "dataset": _rel(dataset_path) if dataset_path else None, "split": es.name, "created": _now(),
            "git_commit": commit, "git_dirty": dirty, "torch_version": torch.__version__,
            "code_sha256": _sha256(Path(__file__)), "labels_used": False}
     enc = DinoEncoder(bb, cfg, device=device, name=None)
     if log:
-        print(f"dino {name}: {timm_name} at {input_size} px, block {block}, PCA {pca} to C = {C}, on {enc.device}",
+        print(f"dino {name}: {timm_name} at {input_size} px ({interp}), block {block}, PCA {pca} to C = {C}, on {enc.device}",
               flush=True)
     mean, W, info = fit_pca(enc, es, C=C, mode=pca, n_frames=n_frames, n_clips=n_clips, offsets=offsets, log=log)
     enc.set_pca(mean, W)
@@ -309,6 +314,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     b.add_argument("--pca", choices=("split", "plain"), default="split")
     b.add_argument("--C", type=int, default=DEFAULT_C)
     b.add_argument("--block", type=int, default=-1, help="backbone block (−1 = last)")
+    b.add_argument("--interp", choices=INTERPS, default="bilinear", help="upscaling of the 64-px Frame")
     b.add_argument("--data", default=str(DEFAULT_DIR), help="Dataset v2 directory")
     b.add_argument("--runs", type=Path, default=RUNS_DIR)
     b.add_argument("--cpu", action="store_true")
@@ -320,7 +326,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    build(ds.split("train"), name=a.name, model=a.model, C=a.C, pca=a.pca, block=a.block, runs=a.runs,
+    build(ds.split("train"), name=a.name, model=a.model, C=a.C, pca=a.pca, block=a.block, interp=a.interp, runs=a.runs,
           device="cpu" if a.cpu else None, dataset_path=ds.path)
     return 0
 
