@@ -23,3 +23,9 @@ HITL. Budget ≈ 5–9 GPU-hours. If it passes the `gate`, it may be promoted un
 ### Update from [DAgger on sup16](09-dagger-on-sup16.md) (2026-12-20)
 
 The `sup16` winner is now the bigger network at 64k steps **plus three DAgger rounds** (`gate` crashes 77.5 % → 22.5 %), and that ticket's Check names DAgger on `vae-v2` as a next step. So "the winner's recipe" here includes the DAgger rounds, with `wam.dagger` and the rented runner (`prototypes/09-dagger/round.sh` takes any init Run; it needs the `vae-v2` Encoder in place of `sup16`). Training moves to the rented GPU; closed loops stay on the Mac. Open when claimed: whether to `gate` round 0 as well, and the number of rounds (`sup16` plateaued after 2).
+
+### Plan (2026-12-21, agreed with the user)
+
+The full `sup16` winner's recipe on `vae-v2`: round 0 = the bigger network from scratch at 64k steps on Dataset v2, then **3 DAgger rounds** on its own rollouts (`data/dagger-vae-v2/round-{1,2,3}`). `gate` for **round 0 and round 3**; `dev` after every round. Training and rollouts rented, closed loops on the Mac. Queue [prototypes/06-vae-v2/run.sh](../prototypes/06-vae-v2/run.sh), log `runs/vae-v2-winner.log`. Estimate: rented ≈ $1.8, Mac ≈ 7–8 h, ≈ 9–10 h wall clock.
+
+Reading: the carried share = the drop in `gate` crashes from `wam-v2` (100 %) over the drop on `sup16` from its baseline (98.3 %), for round 0 (`sup16` 77.5 %, a drop of 20.8 points) and round 3 (22.5 %, 75.8 points); median crash Tick and followed alongside.
