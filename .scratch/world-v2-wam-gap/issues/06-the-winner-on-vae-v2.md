@@ -2,7 +2,7 @@
 
 Labels: wayfinder:prototype
 Status: open
-Assignee:
+Assignee: mgrue
 Blocked by: 05-the-screen-winner-at-full-length.md
 Parent: ../MAP.md
 
