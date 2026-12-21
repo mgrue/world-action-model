@@ -17,6 +17,8 @@ DATA=($D/manifest.json $D/train.npz $D/val.npz $D/test.npz $D/train_specs.jsonl 
       checkpoints/$ENC)
 CPUS="echo cpus: nproc \$(nproc), usable \$(uv run python -c 'from wam.runs import usable_cpus; print(usable_cpus())'); free -g | head -2"
 CACHE="uv run python -m wam.latents build --encoder $ENC --data $D"
+# the Mac worker reads round results from the log, so a fresh start needs a fresh log
+[[ -e $LOG ]] && mv $LOG ${LOG%.log}-$(date -r $LOG +%Y%m%d-%H%M).log
 t0=$(date +%s)
 el() { echo "$(( ($(date +%s)-t0)/60 )) min"; }
 say() { print -r -- "$*" | tee -a $LOG; }
