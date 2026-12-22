@@ -29,3 +29,7 @@ The `sup16` winner is now the bigger network at 64k steps **plus three DAgger ro
 The full `sup16` winner's recipe on `vae-v2`: round 0 = the bigger network from scratch at 64k steps on Dataset v2, then **3 DAgger rounds** on its own rollouts (`data/dagger-vae-v2/round-{1,2,3}`). `gate` for **round 0 and round 3**; `dev` after every round. Training and rollouts rented, closed loops on the Mac. Queue [prototypes/06-vae-v2/run.sh](../prototypes/06-vae-v2/run.sh), log `runs/vae-v2-winner.log`. Estimate: rented ≈ $1.8, Mac ≈ 7–8 h, ≈ 9–10 h wall clock.
 
 Reading: the carried share = the drop in `gate` crashes from `wam-v2` (100 %) over the drop on `sup16` from its baseline (98.3 %), for round 0 (`sup16` 77.5 %, a drop of 20.8 points) and round 3 (22.5 %, 75.8 points); median crash Tick and followed alongside.
+
+### Results (2026-12-22)
+
+[Results](../prototypes/06-vae-v2/RESULTS.md). `gate`: round 0 crashes 99.2 % (median crash Tick 82), round 3 **95.8 %** (112; paired Δ +73.8 [+30, +119] vs round 0), FAIL; `wam-v2` 100 % (≈ 25), `sup16` round 3 22.5 % (900). Carried share of the `sup16` drop in crashes: 4 % (round 0), 6 % (round 3). DAgger gains only in round 1; rollouts crash early, so rounds hold 28–38k Windows (`sup16` 76–171k). Steer~lateral −0.02 (Expert −0.50, `sup16` r3 −0.23): no correction reflex. Mac ≈ 2.2 h; rented $2.08 (incl. two broken-CUDA hosts and two instances left running after a fetch-path bug in the queue, all fixed). Open with the user: the reading.
