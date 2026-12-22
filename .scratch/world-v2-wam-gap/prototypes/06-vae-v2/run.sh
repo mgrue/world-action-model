@@ -5,8 +5,11 @@
 # on Dataset v2 + its own rounds 1…N at 25 % DAgger Windows). Training and rollouts on a rented RTX 4090
 # (`wam.vast run`), one machine per step; closed loops on the Mac, one at a time, while the next step trains:
 #   dev r0, gate r0, dev r1, dev r2, dev r3, gate r3.
-#   caffeinate -i zsh .scratch/world-v2-wam-gap/prototypes/06-vae-v2/run.sh
+#   caffeinate -i zsh .scratch/world-v2-wam-gap/prototypes/06-vae-v2/run.sh [START]
+# START (default 0) resumes at that round from the Runs already on the Mac; the Mac jobs of earlier rounds are skipped.
+# Each rented step checks CUDA first (a broken host fails in minutes, not after a CPU fallback) and is tried twice.
 set -u
+START=${1:-0}
 cd "$(dirname "$0")/../../../.."
 ENC=vae-v2
 DEV=.scratch/world-v2-wam-gap/prototypes/03-recipe-screens/dev.py
@@ -16,12 +19,22 @@ STORE=data/dagger-vae-v2
 DATA=($D/manifest.json $D/train.npz $D/val.npz $D/test.npz $D/train_specs.jsonl $D/val_specs.jsonl $D/test_specs.jsonl
       checkpoints/$ENC)
 CPUS="echo cpus: nproc \$(nproc), usable \$(uv run python -c 'from wam.runs import usable_cpus; print(usable_cpus())'); free -g | head -2"
-CACHE="uv run python -m wam.latents build --encoder $ENC --data $D"
+CUDA="uv run python -c 'import torch; torch.zeros(1, device=\"cuda\"); print(\"cuda ok:\", torch.cuda.get_device_name(0))'"
+CACHE="$CUDA && uv run python -m wam.latents build --encoder $ENC --data $D --device cuda"
 # the Mac worker reads round results from the log, so a fresh start needs a fresh log
 [[ -e $LOG ]] && mv $LOG ${LOG%.log}-$(date -r $LOG +%Y%m%d-%H%M).log
 t0=$(date +%s)
 el() { echo "$(( ($(date +%s)-t0)/60 )) min"; }
 say() { print -r -- "$*" | tee -a $LOG; }
+rent() {  # name max-hours fetch-list(:-separated) cmd uploads… → exit code of the last try
+  local name=$1 hours=$2 fetch=(${(s.:.)3}) cmd=$4 rc=1 try; shift 4
+  for try in 1 2; do
+    uv run python -m wam.vast run --name $name --max-hours $hours --upload $@ --fetch $fetch -- "$cmd" 2>&1 | tee -a $LOG
+    rc=${pipestatus[1]}; (( rc == 0 )) && break
+    say "[$name] try $try failed (exit $rc) after $(el)"
+  done
+  return $rc
+}
 
 # -- Mac worker: closed loops in order, each as soon as its Run is there --------------------------------
 runof() { grep -E "^\[vae r$1\] rented part done \(exit 0\)" $LOG 2>/dev/null | tail -1 | sed 's/.*: //'; }
@@ -30,6 +43,7 @@ mac() {
   local k run
   for job in dev:0 gate:0 dev:1 dev:2 dev:3 gate:3; do
     k=${job#*:}
+    (( k < START )) && continue
     until [[ -n "$(runof $k)" ]]; do failed $k && { say "[mac] round $k failed; Mac queue stops"; return 1; }; sleep 60; done
     run=$(runof $k)
     say "[mac] ${job%:*} of round $k started $(date +%H:%M): $run"
@@ -43,20 +57,25 @@ mac() {
 }
 
 # -- rented chain ------------------------------------------------------------------------------------
-say "[vae] started $(date +%H:%M)"
+say "[vae] started $(date +%H:%M) at round $START"
 mac & macpid=$!
 
-CMD="$CPUS; $CACHE && { uv run python -m wam.policy train --name vae-big-64k --encoder $ENC --data $D --steps 64000 \
-      --set d=384 --set depth=12 --latent-cache --device cuda; ls runs/wam/*-vae-big-64k/checkpoint.pt; }"
-uv run python -m wam.vast run --name vae-r0 --max-hours 3 --upload $DATA --fetch "runs/wam/*-vae-big-64k" \
-  -- "$CMD" 2>&1 | tee -a $LOG
-rc=${pipestatus[1]}; P=$(ls -td runs/wam/*-vae-big-64k 2>/dev/null | head -1)
-[[ -n $P && -f $P/checkpoint.pt ]] || rc=$(( rc ? rc : 1 ))
-say "[vae r0] rented part done (exit $rc) after $(el): ${P:-no Run}"
-(( rc == 0 )) || { wait $macpid; exit 1; }
+if (( START == 0 )); then
+  CMD="$CPUS; $CACHE && { uv run python -m wam.policy train --name vae-big-64k --encoder $ENC --data $D --steps 64000 \
+        --set d=384 --set depth=12 --latent-cache --device cuda; ls runs/wam/*-vae-big-64k/checkpoint.pt; }"
+  rent vae-r0 3 "runs/wam/*-vae-big-64k" "$CMD" $DATA
+  rc=$?; P=$(ls -td runs/wam/*-vae-big-64k(N) | head -1)
+  [[ -n $P && -f $P/checkpoint.pt ]] || rc=$(( rc ? rc : 1 ))
+  say "[vae r0] rented part done (exit $rc) after $(el): ${P:-no Run}"
+  (( rc == 0 )) || { wait $macpid; exit 1; }
+else
+  P=$(ls -td runs/wam/*-vae-$( (( START == 1 )) && echo big-64k || echo dagger-r$((START-1)) )(N) | head -1)
+  [[ -n $P && -f $P/checkpoint.pt ]] || { say "[vae] no Run to resume round $START from"; kill $macpid; exit 1; }
+  say "[vae] resuming round $START from $P"
+fi
 
-PREV=()
-for N in 1 2 3; do
+PREV=(); for ((i = 1; i < START; i++)); do PREV+=($STORE/round-$i); done
+for ((N = START > 1 ? START : 1; N <= 3; N++)); do
   PREV_UP=($PREV); ROUNDS=($PREV $STORE/round-$N)
   CMD="$CPUS; $CACHE \
    && uv run python -m wam.dagger collect $P --round $N --episodes 240 --out $STORE/round-$N --device cuda \
@@ -64,9 +83,8 @@ for N in 1 2 3; do
         --dagger ${ROUNDS[*]} --dagger-frac 0.25 --steps 16000 --lr 1e-4 --warmup 500 --device cuda; \
         ls runs/wam/*-vae-dagger-r$N/checkpoint.pt; }"
   say "[vae r$N] started $(date +%H:%M): rollouts by $P"
-  uv run python -m wam.vast run --name vae-r$N --max-hours 2.5 --upload $DATA $P $PREV_UP \
-    --fetch $STORE/round-$N "runs/wam/*-vae-dagger-r$N" -- "$CMD" 2>&1 | tee -a $LOG
-  rc=${pipestatus[1]}; R=$(ls -td runs/wam/*-vae-dagger-r$N 2>/dev/null | head -1)
+  rent vae-r$N 2.5 "$STORE/round-$N:runs/wam/*-vae-dagger-r$N" "$CMD" $DATA $P $PREV_UP
+  rc=$?; R=$(ls -td runs/wam/*-vae-dagger-r$N(N) | head -1)
   [[ -n $R && -f $R/checkpoint.pt ]] || rc=$(( rc ? rc : 1 ))
   say "[vae r$N] rented part done (exit $rc) after $(el): ${R:-no Run}"
   (( rc == 0 )) || { wait $macpid; exit 1; }
