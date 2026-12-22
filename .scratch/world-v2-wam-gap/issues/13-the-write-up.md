@@ -2,8 +2,8 @@
 
 Labels: wayfinder:task
 Status: open
-Assignee:
-Blocked by: 11-rl-fine-tuning-on-sup16.md, 12-instruction-following-at-the-fork.md
+Assignee: mgrue
+Blocked by:
 Parent: ../MAP.md
 
 ## Question
@@ -15,3 +15,7 @@ What is the answer to the map's question, with numbers, and where does it go? Wr
 - **Encoder** ([The winner on vae-v2](06-the-winner-on-vae-v2.md), [A pretrained Encoder kind and its readout screen](08-a-pretrained-encoder-kind-and-its-readout-screen.md)): for the label-free WAM the gap is the Encoder (front vs back of the car); frozen DINO doesn't close it.
 
 Blocked by the two open tickets so the write-up records the best `gate` result the map reached; unblock it by hand if those are dropped. HITL only for the PLAN.md paragraph's wording.
+
+## Comments
+
+- 2026-12-22: unblocked by the user ("do the write up now"); tickets 11 and 12 stay open, to be decided later. If they run, the write-up gets an addendum.
