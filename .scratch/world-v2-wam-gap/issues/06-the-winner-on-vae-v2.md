@@ -1,7 +1,7 @@
 # The winner on vae-v2
 
 Labels: wayfinder:prototype
-Status: open
+Status: closed
 Assignee: mgrue
 Blocked by: 05-the-screen-winner-at-full-length.md
 Parent: ../MAP.md
@@ -33,3 +33,19 @@ Reading: the carried share = the drop in `gate` crashes from `wam-v2` (100 %) ov
 ### Results (2026-12-22)
 
 [Results](../prototypes/06-vae-v2/RESULTS.md). `gate`: round 0 crashes 99.2 % (median crash Tick 82), round 3 **95.8 %** (112; paired Δ +73.8 [+30, +119] vs round 0), FAIL; `wam-v2` 100 % (≈ 25), `sup16` round 3 22.5 % (900). Carried share of the `sup16` drop in crashes: 4 % (round 0), 6 % (round 3). DAgger gains only in round 1; rollouts crash early, so rounds hold 28–38k Windows (`sup16` 76–171k). Steer~lateral −0.02 (Expert −0.50, `sup16` r3 −0.23): no correction reflex. Mac ≈ 2.2 h; rented $2.08 (incl. two broken-CUDA hosts and two instances left running after a fetch-path bug in the queue, all fixed). Open with the user: the reading.
+
+### Resolution (2026-12-22)
+
+**For the label-free WAM the gap is the Encoder, not the recipe: the `sup16` winner's recipe (the bigger network at 64k steps plus three DAgger rounds) carries only 4–6 % of its improvement to `vae-v2`.** Reading agreed with the user. [Results](../prototypes/06-vae-v2/RESULTS.md).
+
+| `gate` (120) | `wam-v2` | vae-v2 r0 | **vae-v2 r3** | `sup16` r3 |
+|---|---|---|---|---|
+| crashes | 100 % | 99.2 % | **95.8 %** [90.6, 98.2] | 22.5 % |
+| median crash Tick | ≈ 25 | 82 | **112** | 900 |
+| Pace | | 0.131 | 0.209 | 0.773 |
+| steer~lateral (Expert ≈ −0.5) | 0.02 | −0.06 | −0.02 | −0.23 |
+
+- The recipe and DAgger work when the WAM can read its pose (`sup16`); on `vae-v2` (readout lateral p95 2–3 m, nose 79–91 %) the steer doesn't respond to the lateral offset at all, and DAgger stalls after round 1 because its rollouts crash within 5–7 s (28–38k Windows a round vs 76–171k).
+- No `gate` pass, so nothing to promote. Runs: `runs/wam/20261222-0235-vae-dagger-r3` (best label-free WAM so far), `runs/wam/20261221-2148-vae-big-64k`.
+- GPU time: Mac ≈ 2.2 h; rented $2.08.
+
