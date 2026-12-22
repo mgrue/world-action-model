@@ -1,7 +1,7 @@
 # The write-up
 
 Labels: wayfinder:task
-Status: open
+Status: closed
 Assignee: mgrue
 Blocked by:
 Parent: ../MAP.md
@@ -19,3 +19,7 @@ Blocked by the two open tickets so the write-up records the best `gate` result t
 ## Comments
 
 - 2026-12-22: unblocked by the user ("do the write up now"); tickets 11 and 12 stay open, to be decided later. If they run, the write-up gets an addendum.
+
+### Resolution (2026-12-22)
+
+Written: [RESULTS.md](../RESULTS.md) (commit 65099ca) and a paragraph "Side track: recipe, State or Encoder?" in PLAN.md §12, worded with the user (commit 1b077ee). The answer: on `sup16` the recipe was the larger gap (98.3 % → 22.5 % `gate` crashes, mostly from DAgger's recovery data); the missing State is not the gap (pose-r4 15.0 % crashes, 83.3 % followed); for the label-free WAM the gap is the Encoder (the same recipe on `vae-v2` keeps 4–6 % of the `sup16` gain, 95.8 % crashes), and frozen DINO doesn't close it. No WAM passes the `gate`; the best is the Pose State Token Run (15.0 %, a diagnostic). Tickets 11 and 12 stay open; if they run, RESULTS.md gets an addendum. No GPU time.
