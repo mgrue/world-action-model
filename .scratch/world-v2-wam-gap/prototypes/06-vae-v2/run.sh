@@ -5,11 +5,13 @@
 # on Dataset v2 + its own rounds 1…N at 25 % DAgger Windows). Training and rollouts on a rented RTX 4090
 # (`wam.vast run`), one machine per step; closed loops on the Mac, one at a time, while the next step trains:
 #   dev r0, gate r0, dev r1, dev r2, dev r3, gate r3.
-#   caffeinate -i zsh .scratch/world-v2-wam-gap/prototypes/06-vae-v2/run.sh [START]
-# START (default 0) resumes at that round from the Runs already on the Mac; the Mac jobs of earlier rounds are skipped.
+#   caffeinate -i zsh .scratch/world-v2-wam-gap/prototypes/06-vae-v2/run.sh [START [MACSTART]]
+# START (default 0) resumes at that round from the Runs already on the Mac; the Mac jobs of rounds before MACSTART
+# (default START) are skipped.
 # Each rented step checks CUDA first (a broken host fails in minutes, not after a CPU fallback) and is tried twice.
 set -u
 START=${1:-0}
+MACSTART=${2:-$START}
 cd "$(dirname "$0")/../../../.."
 ENC=vae-v2
 DEV=.scratch/world-v2-wam-gap/prototypes/03-recipe-screens/dev.py
@@ -31,6 +33,7 @@ rent() {  # name max-hours fetch-list(:-separated) cmd uploads… → exit code 
   for try in 1 2; do
     uv run python -m wam.vast run --name $name --max-hours $hours --upload $@ --fetch $fetch -- "$cmd" 2>&1 | tee -a $LOG
     rc=${pipestatus[1]}; (( rc == 0 )) && break
+    tail -3 $LOG | grep -q 'LEFT RUNNING' && { say "[$name] an instance was left running; no second try"; break; }
     say "[$name] try $try failed (exit $rc) after $(el)"
   done
   return $rc
@@ -43,7 +46,7 @@ mac() {
   local k run
   for job in dev:0 gate:0 dev:1 dev:2 dev:3 gate:3; do
     k=${job#*:}
-    (( k < START )) && continue
+    (( k < MACSTART )) && continue
     until [[ -n "$(runof $k)" ]]; do failed $k && { say "[mac] round $k failed; Mac queue stops"; return 1; }; sleep 60; done
     run=$(runof $k)
     say "[mac] ${job%:*} of round $k started $(date +%H:%M): $run"
@@ -64,14 +67,15 @@ if (( START == 0 )); then
   CMD="$CPUS; $CACHE && { uv run python -m wam.policy train --name vae-big-64k --encoder $ENC --data $D --steps 64000 \
         --set d=384 --set depth=12 --latent-cache --device cuda; ls runs/wam/*-vae-big-64k/checkpoint.pt; }"
   rent vae-r0 3 "runs/wam/*-vae-big-64k" "$CMD" $DATA
-  rc=$?; P=$(ls -td runs/wam/*-vae-big-64k(N) | head -1)
+  rc=$?; P=$(print -l runs/wam/*-vae-big-64k(N/om) | head -1)
   [[ -n $P && -f $P/checkpoint.pt ]] || rc=$(( rc ? rc : 1 ))
   say "[vae r0] rented part done (exit $rc) after $(el): ${P:-no Run}"
   (( rc == 0 )) || { wait $macpid; exit 1; }
 else
-  P=$(ls -td runs/wam/*-vae-$( (( START == 1 )) && echo big-64k || echo dagger-r$((START-1)) )(N) | head -1)
+  P=$(print -l runs/wam/*-vae-$( (( START == 1 )) && echo big-64k || echo dagger-r$((START-1)) )(N/om) | head -1)
   [[ -n $P && -f $P/checkpoint.pt ]] || { say "[vae] no Run to resume round $START from"; kill $macpid; exit 1; }
   say "[vae] resuming round $START from $P"
+  say "[vae r$((START-1))] rented part done (exit 0) earlier: $P"  # for the Mac worker
 fi
 
 PREV=(); for ((i = 1; i < START; i++)); do PREV+=($STORE/round-$i); done
@@ -83,8 +87,9 @@ for ((N = START > 1 ? START : 1; N <= 3; N++)); do
         --dagger ${ROUNDS[*]} --dagger-frac 0.25 --steps 16000 --lr 1e-4 --warmup 500 --device cuda; \
         ls runs/wam/*-vae-dagger-r$N/checkpoint.pt; }"
   say "[vae r$N] started $(date +%H:%M): rollouts by $P"
-  rent vae-r$N 2.5 "$STORE/round-$N:runs/wam/*-vae-dagger-r$N" "$CMD" $DATA $P $PREV_UP
-  rc=$?; R=$(ls -td runs/wam/*-vae-dagger-r$N(N) | head -1)
+  # ${N}, not $N, before ":": `$N:r` is a zsh modifier
+  rent vae-r$N 2.5 "$STORE/round-${N}:runs/wam/*-vae-dagger-r$N" "$CMD" $DATA $P $PREV_UP
+  rc=$?; R=$(print -l runs/wam/*-vae-dagger-r$N(N/om) | head -1)
   [[ -n $R && -f $R/checkpoint.pt ]] || rc=$(( rc ? rc : 1 ))
   say "[vae r$N] rented part done (exit $rc) after $(el): ${R:-no Run}"
   (( rc == 0 )) || { wait $macpid; exit 1; }
