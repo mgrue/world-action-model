@@ -216,6 +216,16 @@ encoder cost it little. World v2 changes the world, not the model. The buildable
     threshold revision.
 - **Next:** retrain encoders and WAMs on world v2 and compare them with the fixed-Track results
   ([map](.scratch/world-v2-models/MAP.md); first ticket: `vae-v2`, the Step 4 recipe on Dataset v2).
+- **Side track: recipe, State or Encoder?** ([map](.scratch/world-v2-wam-gap/MAP.md),
+  [results](.scratch/world-v2-wam-gap/RESULTS.md)). `wam-v2` on `vae-v2` crashes in all 120 `gate`
+  episodes, and even the WAM on the pose-supervised `sup16` crashes in 98 %. On `sup16` the recipe was
+  the larger gap: a bigger network (d=384, depth 12) at 64k steps and three DAgger rounds cut crashes to
+  22.5 % (Pace 0.77), still a FAIL. The missing State is not the gap: given the exact pose, the WAM keeps
+  the lane far better (0.06 m from the line) but crashes about as often (15 %) and still takes 18 % of
+  Fork Branches wrong. For the label-free WAM the gap is the Encoder: the same recipe on `vae-v2` keeps
+  only 4–6 % of the `sup16` gain (95.8 % crashes), and its steer ignores the lateral offset. A frozen
+  pretrained Encoder (DINOv2 / DINOv3) doesn't help: it finds the car but not which way it faces.
+  No WAM passes the `gate`. A label-free WAM that drives needs an Encoder that keeps the car's heading.
 
 ## Budget and environment
 - Steps 1 to 4: about a weekend.
