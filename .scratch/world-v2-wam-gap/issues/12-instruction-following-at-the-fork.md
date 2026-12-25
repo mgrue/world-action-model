@@ -34,7 +34,7 @@ So `sup16` is not blind to the Fork; the WAM fails to learn to use what is there
 
 **Guidance helps, but not enough.** `dagger-r3` on the 256 `outer`/`inner` val Fork Windows (2 samples, 4 Euler steps): `follow` 61.9 / 68.0 / 73.0 % at `cfg_action` 1 / 2 / 4. Not tested in the closed loop.
 
-(The probe and the guidance check were throwaway scripts, not kept in the repo.)
+Scripts: [probe.py](../prototypes/12-fork/probe.py), [guidance.py](../prototypes/12-fork/guidance.py).
 
 ## Suspects
 

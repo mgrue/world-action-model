@@ -224,8 +224,10 @@ encoder cost it little. World v2 changes the world, not the model. The buildable
   the lane far better (0.06 m from the line) but crashes about as often (15 %) and still takes 18 % of
   Fork Branches wrong. For the label-free WAM the gap is the Encoder: the same recipe on `vae-v2` keeps
   only 4–6 % of the `sup16` gain (95.8 % crashes), and its steer ignores the lateral offset. A frozen
-  pretrained Encoder (DINOv2 / DINOv3) doesn't help: it finds the car but not which way it faces.
-  No WAM passes the `gate`. A label-free WAM that drives needs an Encoder that keeps the car's heading.
+  pretrained Encoder (DINOv2 / DINOv3) failed the single-Frame readout: it finds the car but not which
+  way it faces. No WAM was trained on it, and the WAM sees three Frames, so that isn't settled. No WAM
+  passes the `gate`. The likeliest need for a label-free WAM that drives is an Encoder with a more
+  precise pose (lateral offset and car axis).
 
 ## Budget and environment
 - Steps 1 to 4: about a weekend.
