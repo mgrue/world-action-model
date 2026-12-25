@@ -47,3 +47,15 @@ HITL: the bar for "clearly beats the plateau", which graduates the fog patch "A 
 - Code kept: `wam.dino` (the `dino` Encoder kind with `--block`, `--interp`, split or plain PCA), tests in `tests/test_wam_dino.py`.
 - GPU time: Mac ≈ 3.2 h; rented $0.
 
+### Addendum (2026-12-25): the failure was a single-Frame result
+
+The screen read one Frame, but the WAM sees three (t − 6, t − 3, t). The same gate head on three Frames, val `gate` cell, mean of two seeds:
+
+| | DINOv3 split, one Frame repeated (control) | DINOv3 split, three Frames | bar |
+|---|---|---|---|
+| lateral p95 | 3.41 m | **0.43 m** | ≤ 1.0 m |
+| nose | 57.6 % | **99.95 %** | ≥ 95 % |
+
+- **DINOv3 passes the bar with three Frames**, and reads the pose more precisely than `vae-v2` does with three (lateral p95 0.59 m). "The label-free bottleneck is front vs back" holds for one Frame only.
+- So the reason given above for not building a WAM on the pretrained Encoder no longer holds. Whether to build one is open, for the user to decide. The readout doesn't promise that it drives: `vae-v2` passes the same bar with three Frames and its WAM still crashes.
+- The DINOv2 variants weren't rerun. Details: [RESULTS.md](../RESULTS.md#the-three-frame-readout-2026-12-25).
