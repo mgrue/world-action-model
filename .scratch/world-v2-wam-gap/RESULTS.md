@@ -1,4 +1,4 @@
-# World v2 WAM gap: results (2026-12-22)
+# World v2 WAM gap: results (2026-12-22, corrected 2026-12-25)
 
 Side-track of [World v2 models](../world-v2-models/MAP.md); map: [MAP.md](MAP.md). The question: **with pose-readable Latents (`sup16`), is the remaining closed-loop gap on world v2 the WAM recipe, the missing State, or both?** The stretch goal was a WAM that passes the v2 closed-loop `gate`.
 
@@ -6,7 +6,8 @@ Side-track of [World v2 models](../world-v2-models/MAP.md); map: [MAP.md](MAP.md
 
 - **The recipe was the larger gap on `sup16`.** The bigger network, longer training and above all DAgger took the WAM on `sup16` from 98.3 % to 22.5 % `gate` crashes. That is still a FAIL (the gate allows 5 %).
 - **The missing State is not the gap.** Given the exact pose as an extra Token, the WAM keeps the lane much better, but its crashes and its wrong Branches at the Fork stay within noise of the same WAM without it.
-- **For the label-free WAM the gap is the Encoder.** The same recipe on `vae-v2` keeps only 4–6 % of the `sup16` gain (95.8 % crashes). Its steer doesn't react to the lateral offset at all. A frozen pretrained Encoder (DINO) doesn't read the pose better than our own label-free Encoders. Front vs back of the car is the part every label-free Encoder misses.
+- **For the label-free WAM the gap is the Encoder.** The same recipe on `vae-v2` keeps only 4–6 % of the `sup16` gain (95.8 % crashes). Its steer doesn't react to the lateral offset at all. A frozen pretrained Encoder (DINO) doesn't read the pose better than our own label-free Encoders in the single-Frame readout. There, front vs back of the car is what every label-free Encoder misses, but that is not shown to be what stops the WAM (see [Front vs back](#front-vs-back-what-the-readout-does-and-doesnt-show)).
+- **Following the Instruction at the Fork depends on the Encoder, in the other direction.** With the same recipe, offline `follow` is 95.8 % on `vae-v2` and 59.1 % on `sup16`. So `sup16` is a ceiling for reading the pose, not for the whole driving task.
 - **No WAM passes the `gate`; nothing is promoted.** The best result is 15.0 % crashes with the exact pose (privileged, never promotable). The best non-privileged result is 22.5 % on `sup16` (pose-supervised Encoder, a diagnostic). The best label-free result is 95.8 % on `vae-v2`.
 
 ## The `gate` results (120 held-out Tracks)
@@ -46,12 +47,39 @@ Side-track of [World v2 models](../world-v2-models/MAP.md); map: [MAP.md](MAP.md
 | label-free plateau (9 recipes, incl. `vae-v2`) | 2.10–2.96 m / 79–91 % | 95.8 % (`vae-v2`) |
 | frozen DINO (4 variants) | 3.17–3.44 m / 55–74 % | not trained |
 
-The readout predicted the closed loop: with the pose readable, the recipe and DAgger close most of the gap; without it, they barely move it.
+The readout ranked the two Encoders we trained a WAM on correctly: with the pose readable, the recipe and DAgger close most of the gap; without it, they barely move it. That is two Encoders, and no WAM was trained on DINO.
+
+## Front vs back: what the readout does and doesn't show
+
+*(Corrected 2026-12-25. The first version named front vs back as the label-free gap.)*
+
+Readout version 2 sees **one** Frame. The WAM sees three (t − 6, t − 3, t), so it can get the travel direction from motion. The evidence says it does, and that a wrong nose is not the main cause of the crashes:
+
+- `vae-v2` WAMs follow the Instruction on 96 % of offline Fork samples. The right steer there depends on the travel direction, so the WAM must know it.
+- For `wam-v2`, the steer agreed with the Expert equally often whether the nose read right (52 %) or wrong (54 %) ([failure modes](../world-v2-models/prototypes/09-closed-loop-wam-v2/RESULTS.md)).
+
+What stays worse on the label-free Encoders **even with the true direction given** is pose precision: lateral p95 0.60–0.92 m (DINO 0.52–0.61 m, `sup16` 0.22 m) and car axis p95 14–20° (`sup16` 4.9°). This is the likelier cause of the missing correction reflex, but it isn't proven.
+
+For DINO, the single-Frame screen failed the bar agreed in advance, and that stands. It doesn't show that a WAM on DINO would fail: neither a three-Frame readout nor a WAM was tried.
+
+## Following at the Fork, by Encoder
+
+Offline `follow` on the same 256 `outer`/`inner` val Fork Windows (`metrics.json`), and wrong / scored `outer`·`inner` passages on the `gate`:
+
+| WAM | Encoder | offline `follow` | `gate` wrong / scored |
+|---|---|---|---|
+| 64k | `sup16` | 59.1 % | 17 / 85 (20 %) |
+| + 3 DAgger rounds | `sup16` | 61.1 % | 52 / 190 (27 %) |
+| + Pose State Token, round 4 | `sup16` + pose | 74.3 % | 39 / 216 (18 %) |
+| 64k | `vae-v2` | **95.8 %** | 0 / 11 |
+| + 3 DAgger rounds | `vae-v2` | **96.1 %** | 1 / 31 |
+
+The `vae-v2` `gate` counts are small because those WAMs crash early; the offline numbers carry the comparison. Details and a probe of the Latents: [Instruction following at the Fork](issues/12-instruction-following-at-the-fork.md).
 
 ## What is left open
 
-- [RL fine-tuning on sup16](issues/11-rl-fine-tuning-on-sup16.md) and [Instruction following at the Fork](issues/12-instruction-following-at-the-fork.md) stay open: the remaining `sup16` crashes and the 18–27 % wrong Branches at the Fork. They would refine the `sup16` result, not the label-free answer.
-- For a label-free WAM that drives, the next lever is an Encoder that keeps the car's heading (front vs back). Inside this map's scope (no pose labels for a promoted Encoder, world v2 unchanged) no recipe tried found one. Changing that scope is a new map: for example, a bigger or marked car, a higher-resolution or ego-centric Observation, or a fine-tuned pretrained backbone.
+- [RL fine-tuning on sup16](issues/11-rl-fine-tuning-on-sup16.md) and [Instruction following at the Fork](issues/12-instruction-following-at-the-fork.md) stay open: the remaining `sup16` crashes and the 18–27 % wrong Branches at the Fork. They would refine the `sup16` result, not the label-free answer; the `vae-v2` WAMs don't have the Fork problem offline.
+- For a label-free WAM that drives, the next lever is an Encoder that gives a more precise pose (lateral offset and car axis). Inside this map's scope (no pose labels for a promoted Encoder, world v2 unchanged) no recipe tried found one. Untested: a three-Frame readout, which would match what the WAM sees, and a WAM on DINO. Changing that scope is a new map: for example, a bigger or marked car, a higher-resolution or ego-centric Observation, or a fine-tuned pretrained backbone.
 
 ## Budget
 
