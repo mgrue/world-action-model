@@ -1,7 +1,7 @@
 # A WAM on DINOv3
 
 Labels: wayfinder:prototype
-Status: open
+Status: closed
 Assignee: mgrue
 Blocked by:
 Parent: ../MAP.md
@@ -73,3 +73,16 @@ Also report steer~lateral (Expert ≈ −0.5, `vae-v2` −0.06, `sup16` −0.17)
 - The offline numbers, and `dev` / `gate` as far as the rule allows, next to `vae-big-64k` and `full-big-64k`.
 - The outcome by the rule above, agreed with the user.
 - Rented cost and Mac GPU time.
+
+## Results (2026-12-25)
+
+[Results](../prototypes/14-dinov3-wam/RESULTS.md). Step 1 passed narrowly: steer RMSE (k ≤ 4) 0.289 against 0.300, `follow` 98.9 %. Step 2 stopped the ticket: `dev` crashes 100 %, median crash Tick 105 (`vae-v2` 78.5), paired Δ crash Tick **+2.7 [−47.6, +52.3]**, steer~lateral 0.07: no correction reflex. No `gate` run. Rented $0.61, Mac ≈ 0.3 h.
+
+## Resolution (2026-12-25)
+
+**No measurable gain: the most precise label-free pose readout we have doesn't turn into better driving by itself.** Reading agreed with the user. Stopped at step 2 of the rule, before the `gate`.
+
+- A pose that a separate readout can recover from the Latents isn't enough. DINOv3 beats `vae-v2` on the readout and on the action loss, and the driving is about the same: every `dev` episode crashes and the steer doesn't react to the lateral offset.
+- Limits: one training seed, no DAgger, and a CI of about ± 50 Ticks.
+- No DAgger on DINOv3 for now. Proposed first: read the lateral offset from the WAM's hidden layers (DINOv3 and `sup16`), to see whether the pose gets lost inside the WAM or isn't turned into steering.
+- Run `runs/wam/20261225-1115-dino-big-64k`, not promoted.

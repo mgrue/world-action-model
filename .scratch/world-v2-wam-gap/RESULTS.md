@@ -6,7 +6,7 @@ Side-track of [World v2 models](../world-v2-models/MAP.md); map: [MAP.md](MAP.md
 
 - **The recipe was the larger gap on `sup16`.** The bigger network, longer training and above all DAgger took the WAM on `sup16` from 98.3 % to 22.5 % `gate` crashes. That is still a FAIL (the gate allows 5 %).
 - **The missing State is not the gap.** Given the exact pose as an extra Token, the WAM keeps the lane much better, but its crashes and its wrong Branches at the Fork stay within noise of the same WAM without it.
-- **For the label-free WAM the gap is the Encoder.** The same recipe on `vae-v2` keeps only 4–6 % of the `sup16` gain (95.8 % crashes). Its steer doesn't react to the lateral offset at all. A frozen pretrained Encoder (DINO) doesn't read the pose better than our own label-free Encoders in the single-Frame readout. There, front vs back of the car is what every label-free Encoder misses. With the WAM's three Frames that disappears: both `vae-v2` and DINOv3 read it 99.95 % right, and DINOv3 becomes the most precise label-free Encoder tested (see [Front vs back](#front-vs-back-what-the-readout-does-and-doesnt-show)).
+- **For the label-free WAM the gap is the Encoder.** The same recipe on `vae-v2` keeps only 4–6 % of the `sup16` gain (95.8 % crashes). Its steer doesn't react to the lateral offset at all. A frozen pretrained Encoder (DINO) doesn't read the pose better than our own label-free Encoders in the single-Frame readout. There, front vs back of the car is what every label-free Encoder misses. With the WAM's three Frames that disappears: both `vae-v2` and DINOv3 read it 99.95 % right, and DINOv3 becomes the most precise label-free Encoder tested (see [Front vs back](#front-vs-back-what-the-readout-does-and-doesnt-show)). **A more precise readout alone doesn't fix the driving:** a WAM on DINOv3 crashes in 100 % of `dev` episodes, like the one on `vae-v2` ([A WAM on DINOv3](#a-wam-on-dinov3-2026-12-25)).
 - **Following the Instruction at the Fork depends on the Encoder, in the other direction.** With the same recipe, offline `follow` is 95.8 % on `vae-v2` and 59.1 % on `sup16`. So `sup16` is a ceiling for reading the pose, not for the whole driving task.
 - **No WAM passes the `gate`; nothing is promoted.** The best result is 15.0 % crashes with the exact pose (privileged, never promotable). The best non-privileged result is 22.5 % on `sup16` (pose-supervised Encoder, a diagnostic). The best label-free result is 95.8 % on `vae-v2`.
 
@@ -38,6 +38,7 @@ Side-track of [World v2 models](../world-v2-models/MAP.md); map: [MAP.md](MAP.md
 | [Research: a pretrained frozen Encoder](issues/07-research-a-pretrained-frozen-encoder.md) | One `dino` Encoder kind: DINOv3 / DINOv2 ViT-S patch tokens, 2 × 2 fold to 8 × 8, label-free PCA to 32 channels. |
 | [A pretrained Encoder kind and its readout screen](issues/08-a-pretrained-encoder-kind-and-its-readout-screen.md) | Frozen DINO places the car and reads the scene as well as the label-free plateau, but tells front from back only 55–74 % of the time (plateau 79–91 %). Lateral p95 3.2–3.4 m: fails the bar, so no WAM on it. **Revised 2026-12-25:** with three Frames DINOv3 passes the same bar (0.43 m, nose 99.95 %). |
 | [The winner on vae-v2](issues/06-the-winner-on-vae-v2.md) | The whole `sup16` recipe on `vae-v2`: 95.8 % crashes, 4–6 % of the `sup16` gain. DAgger stalls after round 1 because rollouts crash within 5–7 s. |
+| [A WAM on DINOv3](issues/14-a-wam-on-dinov3.md) | The bigger network at 64k steps on the most precise label-free Encoder: better offline, but `dev` crashes 100 %, paired Δ crash Tick +2.7 [−47.6, +52.3] vs `vae-v2`. Stopped before the `gate`. |
 
 ## Readout and closed loop, side by side
 
@@ -45,9 +46,9 @@ Side-track of [World v2 models](../world-v2-models/MAP.md); map: [MAP.md](MAP.md
 |---|---|---|
 | `sup16` (pose-supervised, diagnostic) | 0.22 m / 99.8 % | 22.5 % |
 | label-free plateau (9 recipes, incl. `vae-v2`) | 2.10–2.96 m / 79–91 % | 95.8 % (`vae-v2`) |
-| frozen DINO (4 variants) | 3.17–3.44 m / 55–74 % | not trained |
+| frozen DINO (4 variants) | 3.17–3.44 m / 55–74 % | no `gate` run; `dev` 100 % (DINOv3, 64k, no DAgger) |
 
-The readout ranked the two Encoders we trained a WAM on correctly: with the pose readable, the recipe and DAgger close most of the gap; without it, they barely move it. That is two Encoders, and no WAM was trained on DINO.
+The readout ranked the two Encoders we trained a WAM on correctly: with the pose readable, the recipe and DAgger close most of the gap; without it, they barely move it. That is two Encoders. With three Frames, the readout ranks DINOv3 above `vae-v2`, and the WAM trained on it shows no measurable gain on `dev`.
 
 ## Front vs back: what the readout does and doesn't show
 
@@ -79,6 +80,24 @@ The same gate head, targets, 131,072 Displaced train Frames and 4,096 val `gate`
 
 Script, queue and raw results: [prototypes/three-frame-readout](prototypes/three-frame-readout/) (`readout3.py`, `run.sh`, `results.jsonl`).
 
+## A WAM on DINOv3 (2026-12-25)
+
+The recipe of the 64k `vae-v2` WAM (no DAgger) with only the Encoder changed, one seed. The decision rule was fixed before training.
+
+| 64k steps, no DAgger | DINOv3 | `vae-v2` | `sup16` |
+|---|---|---|---|
+| offline steer RMSE, k ≤ 4 | 0.289 | 0.300 | 0.231 |
+| EMA val action loss | 0.275 | 0.346 | 0.231 |
+| offline `follow` | 98.9 % | 95.8 % | 59.1 % |
+| `dev` crashes | 100 % | 100 % | 81.7 % |
+| `dev` median crash Tick | 105 | 78.5 | 213 |
+
+- Paired Δ crash Tick against `vae-v2` on `dev`: +2.7 [−47.6, +52.3]. No measurable gain, so no `gate` run. The CI is wide: a small gain or loss isn't ruled out.
+- steer~lateral 0.07 (Expert ≈ −0.5): no correction reflex.
+- **Reading (agreed with the user):** a pose that a separate readout can recover from the Latents isn't enough for driving. Whether the pose gets lost inside the WAM, or arrives there and isn't turned into steering, is not tested.
+
+Details: [prototypes/14-dinov3-wam/RESULTS.md](prototypes/14-dinov3-wam/RESULTS.md).
+
 ## Following at the Fork, by Encoder
 
 Offline `follow` on the same 256 `outer`/`inner` val Fork Windows (`metrics.json`), and wrong / scored `outer`·`inner` passages on the `gate`:
@@ -96,8 +115,8 @@ The `vae-v2` `gate` counts are small because those WAMs crash early; the offline
 ## What is left open
 
 - [RL fine-tuning on sup16](issues/11-rl-fine-tuning-on-sup16.md) and [Instruction following at the Fork](issues/12-instruction-following-at-the-fork.md) stay open: the remaining `sup16` crashes and the 18–27 % wrong Branches at the Fork. They would refine the `sup16` result, not the label-free answer; the `vae-v2` WAMs don't have the Fork problem offline.
-- For a label-free WAM that drives, the next lever is an Encoder that gives a more precise pose (lateral offset and car axis). Inside this map's scope (no pose labels for a promoted Encoder, world v2 unchanged) no recipe tried found one. The best candidate is frozen DINOv3, which passes the readout bar with three Frames; a WAM on it is the untested next step. Changing that scope is a new map: for example, a bigger or marked car, a higher-resolution or ego-centric Observation, or a fine-tuned pretrained backbone.
+- For a label-free WAM that drives, it is open where the pose gets lost. The most precise label-free Encoder (DINOv3) didn't help by itself. The proposed next step is to read the lateral offset from the WAM's hidden layers, on DINOv3 and on `sup16`: missing there points to how the WAM takes in the Latents; present points to turning it into steering, where recovery data (DAgger) is more plausible. No label-free Encoder reaches the pose precision of `sup16` so far. Changing that scope is a new map: for example, a bigger or marked car, a higher-resolution or ego-centric Observation, or a fine-tuned pretrained backbone.
 
 ## Budget
 
-Mac 28.9 of 40 GPU-hours, plus ≈ 1.6 h for the three-Frame readout on 2026-12-25; rented $5.83 of $20 (`python -m wam.vast ledger`). Per ticket: see the map's Notes.
+Mac 28.9 of 40 GPU-hours, plus ≈ 1.6 h for the three-Frame readout on 2026-12-25; and ≈ 0.3 h for the WAM on DINOv3; rented $6.44 of $20 (`python -m wam.vast ledger`). Per ticket: see the map's Notes.
