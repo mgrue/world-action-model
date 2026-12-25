@@ -973,6 +973,9 @@ def cmd_show(a) -> int:  # pragma: no cover - interactive
     except (ValueError, FileNotFoundError) as exc:
         print(f"cannot load driver {a.driver!r}: {exc}", file=sys.stderr)
         return 2
+    if a.imagine and pol is not None and pol.config.video_stream and not pol.encoder.can_decode:
+        print(f"--imagine: the Encoder of {a.driver!r} cannot decode (can_decode is False)", file=sys.stderr)
+        return 2
     if a.condition not in conditions(a.sets):
         print(f"unknown Stress condition {a.condition!r} for --sets {a.sets}", file=sys.stderr)
         return 2

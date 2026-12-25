@@ -29,6 +29,21 @@ def test_vae_checkpoint_is_an_encoder(tiny_root):
     assert enc.decode(z).shape == (2, 3, 64, 64, 3)
 
 
+@pytest.mark.parametrize("pilot, ok", [({"sup": 1.0, "jepa": 0.0}, False), ({"sup": 0.0, "jepa": 1.0}, False),
+                                       ({"sup": 0.0, "jepa": 0.0, "idm": 0.05}, True), (None, True)])
+def test_run_without_reconstruction_cannot_decode(tiny_root, tmp_path, pilot, ok):
+    shutil.copy(tiny_root / "vae-v1" / "model.pt", tmp_path / "checkpoint.pt")
+    (tmp_path / "config.json").write_text(json.dumps({} if pilot is None else {"pilot": pilot}))
+    enc = E.load(tmp_path, device="cpu")
+    z = enc.encode(np.zeros((1, 64, 64, 3), np.uint8))
+    assert enc.can_decode is ok
+    if ok:
+        assert enc.decode(z).shape == (1, 64, 64, 3)
+    else:
+        with pytest.raises(NotImplementedError, match="can_decode"):
+            enc.decode(z)
+
+
 def test_kind_dispatch(tiny_root, tmp_path):
     root = tmp_path / "ck"
     shutil.copytree(tiny_root / "vae-v1", root / "v")

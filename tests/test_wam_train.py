@@ -134,6 +134,30 @@ def test_config_from_encoder(tiny_data, tiny_root, tmp_path):
         T.train(bad, tmp_path, device="cpu", root=tiny_root)
 
 
+def test_action_normalisation_from_the_data(tiny_data, tiny_v2, tiny_root, tmp_path):
+    def model(name, data, init=None, **kw):
+        cfg = {**SMOKE, "steps": 2, "data": str(data), "model": {} if init else {**TINY, **kw},
+               **({"init": str(init)} if init else {})}
+        run = T.train(cfg, tmp_path / name, device="cpu", root=tiny_root, _stop_at=None if name == "v2" else 1)
+        return run, json.loads((run / "config.json").read_text())["model"]
+
+    es = open_dataset(tiny_v2, check=False).split("train")
+    clean = np.concatenate([es.arrays["clean"][e, :n] for e, n in enumerate(es.arrays["length"])]).astype(float)
+    run, m = model("v2", tiny_v2)
+    assert m["action_mean"][0] == 0.0 and np.isclose(m["action_mean"][1], clean[:, 1].mean(), atol=6e-4)
+    assert np.allclose(m["action_std"], clean.std(0), atol=6e-4)
+    assert torch.load(run / "checkpoint.pt", weights_only=True)["config"]["action_std"] == m["action_std"]
+    d = M.ModelConfig()
+    assert m["action_std"] != list(d.action_std)
+    v1 = model("v1", tiny_data)[1]  # v1 data keeps its constants
+    assert v1["action_mean"] == list(d.action_mean) and v1["action_std"] == list(d.action_std)
+    old, o = model("old", tiny_v2, action_mean=[0.0, 0.077], action_std=[0.618, 0.373])  # an explicit switch wins
+    assert o["action_std"] == [0.618, 0.373]
+    torch.save({**T.checkpoint_dict(M.build(M.ModelConfig.from_dict(o)), json.loads((old / "config.json").read_text()))},
+               old / "checkpoint.pt")
+    assert model("ft", tiny_v2, init=old)[1] == o  # a fine-tune keeps the init Run's
+
+
 def test_cli_encoder(tiny_data, tiny_root, tmp_path):  # `policy train --encoder` picks the frozen Encoder
     import shutil
 

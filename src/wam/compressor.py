@@ -194,13 +194,19 @@ def to_u8(x: Tensor) -> Tensor:
 
 
 # -- the frozen compressor (SPEC §7, §8) ----------------------------------------------------
+def _decoder_trained(card: dict | None) -> bool:
+    """False if the Run trained its encoder without reconstruction (the `pilot.py` prototypes with `sup` or
+    `jepa` > 0, e.g. `sup16`): its decoder is still the init Run's and doesn't match the Latents."""
+    pilot = (card or {}).get("pilot") or {}
+    return not (pilot.get("sup", 0) > 0 or pilot.get("jepa", 0) > 0)
+
+
 class Compressor:
     """A frozen VAE with its latent normalisation. Encodes to normalised mean Latents.
     The `vae` kind of the Encoder protocol (world v2 SPEC §8)."""
 
     kind = KIND
     grid = LATENT_SHAPE
-    can_decode = True
 
     def __init__(self, vae: VAE, latent_mean: Tensor, latent_std: Tensor, *, device=None,
                  name: str | None = None, card: dict | None = None) -> None:
@@ -212,6 +218,7 @@ class Compressor:
         self.latent_std = latent_std.detach().to(self.device, torch.float32).reshape(Z)
         self.name = name
         self.card = card
+        self.can_decode = _decoder_trained(card)
         self.latent_shape = LATENT_SHAPE
 
     @property
@@ -251,6 +258,9 @@ class Compressor:
     def decode(self, z: Tensor, *, as_float: bool = False) -> Tensor:
         """Normalised (..., 16, 8, 8) → uint8 (..., 64, 64, 3); `as_float` → float32 (..., 3, 64, 64) in [−1, 1],
         differentiable in z (the weights stay frozen)."""
+        if not self.can_decode:
+            raise NotImplementedError("this Encoder was trained without reconstruction, so its decoder doesn't "
+                                      "match its Latents (can_decode is False)")
         if tuple(z.shape[-3:]) != LATENT_SHAPE:
             raise ValueError(f"latents must be (..., {Z}, {GRID}, {GRID}), got {tuple(z.shape)}")
         if as_float:

@@ -208,6 +208,15 @@ def make_config(config: dict, latent_channels: int | None = None) -> dict:
     return cfg
 
 
+def action_stats(es) -> dict:
+    """`action_mean` / `action_std` of the clean actions over every recorded Tick of a split, to 3 decimals; the
+    steer mean is fixed to 0 (cw / ccw symmetric, SPEC §5.1)."""
+    a = es.arrays
+    c = a["clean"][np.arange(a["clean"].shape[1])[None] < a["length"][:, None]].astype(np.float64)
+    std = np.maximum(c.std(0).round(3), 1e-3)
+    return {"action_mean": [0.0, round(float(c[:, 1].mean()), 3)], "action_std": [float(s) for s in std]}
+
+
 def _init_config(config: dict) -> dict:
     """`init`: fine-tune from a Run's EMA weights, so the model config and Encoder are the init Run's;
     `--set` switches must agree with them."""
@@ -237,6 +246,10 @@ def train(config: dict, out: Path, *, resume: bool = False, device=None, root: P
     else:
         if config.get("init"):
             config = _init_config(config)
+        else:  # measured on the Run's own data; ModelConfig's defaults are Dataset v1's and stay for v1 data
+            es = open_dataset(data_path(config.get("data", DEFAULT_DATA)), check=False).split("train")
+            if es.version >= 2:
+                config = {**config, "model": {**action_stats(es), **(config.get("model") or {})}}
         name = config.get("encoder", DEFAULT_RECIPE["encoder"])
         cfg = make_config(config, Enc.load(name, device="cpu", root=Path(root)).grid[0])
         dev = C.pick_device(device)

@@ -67,6 +67,7 @@ class ModelConfig:
     future_stride: int = 2
     p_uncond: float = 0.1
     pose_token: bool = False  # the privileged Pose State Token (a diagnostic; never promoted)
+    # Dataset v1's; `train.train` measures them on v2 data (`train.action_stats`) and stores them with the Run
     action_mean: tuple[float, float] = (0.0, 0.077)
     action_std: tuple[float, float] = (0.618, 0.373)
 
