@@ -112,10 +112,10 @@ Offline `follow` on the same 256 `outer`/`inner` val Fork Windows (`metrics.json
 
 The `vae-v2` `gate` counts are small because those WAMs crash early; the offline numbers carry the comparison. Details and a probe of the Latents: [Instruction following at the Fork](issues/12-instruction-following-at-the-fork.md).
 
-## What is left open
+## What is left open (map closed 2026-12-25)
 
-- [RL fine-tuning on sup16](issues/11-rl-fine-tuning-on-sup16.md) and [Instruction following at the Fork](issues/12-instruction-following-at-the-fork.md) stay open: the remaining `sup16` crashes and the 18–27 % wrong Branches at the Fork. They would refine the `sup16` result, not the label-free answer; the `vae-v2` WAMs don't have the Fork problem offline.
-- For a label-free WAM that drives, it is open where the pose gets lost. The most precise label-free Encoder (DINOv3) didn't help by itself. The proposed next step is to read the lateral offset from the WAM's hidden layers, on DINOv3 and on `sup16`: missing there points to how the WAM takes in the Latents; present points to turning it into steering, where recovery data (DAgger) is more plausible. No label-free Encoder reaches the pose precision of `sup16` so far. Changing that scope is a new map: for example, a bigger or marked car, a higher-resolution or ego-centric Observation, or a fine-tuned pretrained backbone.
+- [RL fine-tuning on sup16](issues/11-rl-fine-tuning-on-sup16.md) and [Instruction following at the Fork](issues/12-instruction-following-at-the-fork.md) were closed as not pursued: the remaining `sup16` crashes and the 18–27 % wrong Branches at the Fork stay unsolved. They would refine a diagnostic WAM, not the label-free answer.
+- No label-free WAM drives. No label-free Encoder tested reaches the pose precision of `sup16`, and the most precise one (DINOv3) didn't help by itself. Why its pose doesn't become steering was not investigated. Another attempt would be a new map that changes what the WAM sees: a bigger or marked car, a higher resolution, or a view centred on the car. That goes at pose precision directly, but better precision doesn't guarantee better driving.
 
 ## Budget
 

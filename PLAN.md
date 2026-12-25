@@ -228,8 +228,9 @@ encoder cost it little. World v2 changes the world, not the model. The buildable
   way it faces. With the WAM's three Frames, motion settles that: DINOv3 reads the nose 99.95 % right and
   the lateral offset to 0.43 m p95 (`vae-v2` 0.59 m, `sup16` 0.22 m from one Frame), the best label-free
   pose so far. A WAM on it still crashes in all 60 `dev` episodes, with no measurable gain over `vae-v2`
-  (one seed, no DAgger), so a readable pose alone isn't enough. No WAM passes the `gate`. Next to check:
-  whether the pose gets lost inside the WAM or isn't turned into steering.
+  (one seed, no DAgger), so a readable pose alone isn't enough. No WAM passes the `gate`. The side
+  track is closed; another attempt would change what the WAM sees (a bigger or marked car, a higher
+  resolution, or a view centred on the car).
 
 ## Budget and environment
 - Steps 1 to 4: about a weekend.

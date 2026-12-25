@@ -1,7 +1,7 @@
 # Instruction following at the Fork
 
 Labels: wayfinder:prototype
-Status: open
+Status: closed
 Assignee:
 Blocked by:
 Parent: ../MAP.md
@@ -46,3 +46,7 @@ Suspects, to be told apart with cheap diagnostics on the existing `gate` episode
 - a bias by combination (on the `gate`, inner/ccw has 14 of B's 39 wrong passages, outer/ccw 11).
 
 HITL: which fix to train (an Encoder that joins `sup16` and `vae-v2` channels, judged on offline `follow` before any closed loop; guidance at `cfg_action` 2–4; stronger Instruction conditioning, Instruction dropout or weighting near the Fork, a longer Frame stack, or RL's wrong-passage penalty in [RL fine-tuning on sup16](11-rl-fine-tuning-on-sup16.md)) is chosen with the user from the diagnostics.
+
+## Resolution (2026-12-25)
+
+**Not pursued**, decided with the user when the map was closed. It would only refine a WAM on `sup16`, a diagnostic that can never be promoted, and wouldn't change the map's answer. The diagnostics above stand (following depends on the Encoder: 95.8 % on `vae-v2`, 59.1 % on `sup16`); no fix was trained.

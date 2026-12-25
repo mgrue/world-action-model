@@ -1,7 +1,7 @@
 # RL fine-tuning on sup16
 
 Labels: wayfinder:grilling
-Status: open
+Status: closed
 Assignee:
 Blocked by:
 Parent: ../MAP.md
@@ -21,3 +21,7 @@ HITL: grilled with the user; the answer is a design like DAgger's, then a protot
 ## Check
 
 - A design agreed with the user, with the budget estimate and the `dev` / `gate` comparison it will be judged by (next to DAgger round 3).
+
+## Resolution (2026-12-25)
+
+**Not pursued**, decided with the user when the map was closed. It would only refine a WAM on `sup16`, a diagnostic that can never be promoted, and wouldn't change the map's answer. No design was grilled and nothing was trained.

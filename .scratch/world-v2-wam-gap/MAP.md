@@ -1,7 +1,7 @@
 # World v2 WAM gap: recipe or State
 
 Labels: wayfinder:map
-Status: open
+Status: closed (2026-12-25) — question answered, see RESULTS.md; the stretch goal (a WAM that passes the `gate`) was not reached
 Tracker: local markdown — tickets are files in `issues/`, each with `Parent: ../MAP.md`.
 Ticket header fields: `Labels:` (wayfinder type), `Status:` (open/closed), `Assignee:` (empty = unclaimed — the claim), `Blocked by:` (ticket files; unblocked when all are closed).
 Frontier = open, unblocked, unassigned tickets in `issues/`.
@@ -46,12 +46,12 @@ Side-track of [World v2 models](../world-v2-models/MAP.md), charted with the use
 - [A Pose State Token Run on sup16](issues/04-a-pose-state-token-run-on-sup16.md) — the missing State is not the gap: with the exact pose (bigger network, DAgger rounds 1–3 plus its own round 4) the `gate` gives 15.0 % crashes and 83.3 % followed, within noise of round 3 for both; the pose buys lane keeping (dist 0.22 → 0.06 m, Pace 0.894) but not fewer crashes or right Branches; [results](prototypes/04-pose-token/RESULTS.md)
 - [A pretrained Encoder kind and its readout screen](issues/08-a-pretrained-encoder-kind-and-its-readout-screen.md) — frozen DINO doesn't beat the label-free plateau: it places the car (lateral with the true direction 0.52 m) and reads the scene (branch 96.8 %), but front vs back stays at 55–74 % (plateau 79–91 %), so lateral p95 3.2–3.4 m fails the bar (≤ 1.0 m, nose ≥ 95 %); no WAM on it; [results](prototypes/08-dino/RESULTS.md) **Revised 2026-12-25:** that was one Frame; with the WAM's three, DINOv3 passes the bar (lateral p95 0.43 m, nose 99.95 %; `vae-v2` 0.59 m); [results](RESULTS.md#the-three-frame-readout-2026-12-25)
 - [The winner on vae-v2](issues/06-the-winner-on-vae-v2.md) — for the label-free WAM the gap is the Encoder: the `sup16` winner's recipe (64k bigger network + 3 DAgger rounds) on `vae-v2` gives `gate` crashes 95.8 % (median crash Tick 112; `wam-v2` 100 %, `sup16` 22.5 %), 4–6 % of the `sup16` gain; no correction reflex (steer~lateral −0.02), DAgger starved by early crashes; [results](prototypes/06-vae-v2/RESULTS.md)
-- [The write-up](issues/13-the-write-up.md) — [RESULTS.md](RESULTS.md) and a PLAN.md §12 paragraph: recipe was the larger gap on `sup16`, the State is not the gap, the Encoder is the gap for the label-free WAM; no WAM passes the `gate`; [RL fine-tuning on sup16](issues/11-rl-fine-tuning-on-sup16.md) and [Instruction following at the Fork](issues/12-instruction-following-at-the-fork.md) stay open at the user's call. Corrected 2026-12-25: front vs back was a single-Frame readout result, and following at the Fork depends on the Encoder
+- [The write-up](issues/13-the-write-up.md) — [RESULTS.md](RESULTS.md) and a PLAN.md §12 paragraph: recipe was the larger gap on `sup16`, the State is not the gap, the Encoder is the gap for the label-free WAM; no WAM passes the `gate`; [RL fine-tuning on sup16](issues/11-rl-fine-tuning-on-sup16.md) and [Instruction following at the Fork](issues/12-instruction-following-at-the-fork.md) stayed open at the user's call, and were closed as not pursued on 2026-12-25. Corrected 2026-12-25: front vs back was a single-Frame readout result, and following at the Fork depends on the Encoder
 - [A WAM on DINOv3](issues/14-a-wam-on-dinov3.md) — no measurable gain from the most precise label-free Encoder: better offline (action loss 0.275 vs 0.346), but `dev` crashes 100 % and paired Δ crash Tick +2.7 [−47.6, +52.3] vs `vae-v2`; no correction reflex; stopped before the `gate`; a readable pose alone isn't enough; [results](prototypes/14-dinov3-wam/RESULTS.md)
 
 ## Not yet specified
 
-- Where the pose gets lost: read the lateral offset from the WAM's hidden layers, on DINOv3 and on `sup16` (Mac only, no rented GPU). DAgger on DINOv3 only after that.
+Nothing: the map is closed. An attempt that changes what the WAM sees (a bigger or marked car, a higher resolution, a view centred on the car) would be a new map.
 
 ## Out of scope
 

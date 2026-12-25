@@ -84,5 +84,5 @@ Also report steer~lateral (Expert ≈ −0.5, `vae-v2` −0.06, `sup16` −0.17)
 
 - A pose that a separate readout can recover from the Latents isn't enough. DINOv3 beats `vae-v2` on the readout and on the action loss, and the driving is about the same: every `dev` episode crashes and the steer doesn't react to the lateral offset.
 - Limits: one training seed, no DAgger, and a CI of about ± 50 Ticks.
-- No DAgger on DINOv3 for now. Proposed first: read the lateral offset from the WAM's hidden layers (DINOv3 and `sup16`), to see whether the pose gets lost inside the WAM or isn't turned into steering.
+- No DAgger on DINOv3. Reading the lateral offset from the WAM's hidden layers was considered and dropped with the user: it would explain the crashes, not reduce them, and either answer leads to more work with poor odds.
 - Run `runs/wam/20261225-1115-dino-big-64k`, not promoted.
